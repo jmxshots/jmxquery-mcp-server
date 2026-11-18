@@ -34,20 +34,22 @@ This manual is for administrators who install, configure, and operate the server
    - [Restarting](#restarting)
    - [Service Account for SSO](#service-account-for-sso)
    - [Removing the Service](#removing-the-service)
-   - [Running in a Terminal](#running-in-a-terminal)
-7. [Admin GUI Reference](#admin-gui-reference)
+7. [Running Without the Service](#running-without-the-service)
+   - [Starting Manually](#starting-manually)
+   - [Freeing Blocked Ports](#freeing-blocked-ports)
+8. [Admin GUI Reference](#admin-gui-reference)
    - [Sessions](#sessions)
    - [Secrets](#secrets)
    - [Tool Tester](#tool-tester)
    - [Logs](#logs)
    - [Documentation](#documentation)
-8. [Configuration Reference](#configuration-reference)
+9. [Configuration Reference](#configuration-reference)
    - [Environment Variables](#environment-variables)
    - [Network Access and Firewall](#network-access-and-firewall)
-9. [Backup and Restore](#backup-and-restore)
-10. [Troubleshooting](#troubleshooting)
+10. [Backup and Restore](#backup-and-restore)
+11. [Troubleshooting](#troubleshooting)
     - [Diagnostics](#diagnostics)
-11. [Security Checklist](#security-checklist)
+12. [Security Checklist](#security-checklist)
 
 ## Quick Reference
 
@@ -61,6 +63,7 @@ Run all commands in an **elevated PowerShell** in the repository folder.
 | Restart (code and `.env` unchanged) | `Restart-Service -DisplayName 'JMX-QUERY MCP Server'` |
 | Remove the service | `npm run service:uninstall` |
 | Change ports or keys | `npm run bootstrap` |
+| Run without the service, in a terminal (see [Running Without the Service](#running-without-the-service)) | `npm start` |
 
 | Item | Value |
 | --- | --- |
@@ -176,7 +179,7 @@ Run all steps in an elevated PowerShell (**Run as administrator**).
 4. Answer the prompts:
    - **Ports**: the main port `MCP_PORT` (Admin GUI and SSE) and the Streamable HTTP port `MCP_STREAMABLE_PORT`.
    - **Keys**: for `ADMIN_API_KEY` and `JMXQ_MCPAPI_KEY`, keep an existing value, generate a new one, or enter one manually.
-   - **Windows service**: install or update the service. When declined, start the server manually with `npm start`.
+   - **Windows service**: install or update the service. When declined, start the server manually with `npm start`, see [Running Without the Service](#running-without-the-service).
    - **Clipboard**: optionally copy `ADMIN_API_KEY` to the clipboard for the first login.
 
 Bootstrap then:
@@ -430,15 +433,47 @@ The command stops the service, removes it, and deletes the service wrapper in `b
 
 If the command reports that the service is marked for deletion, close `services.msc` and run it again, or reboot.
 
-### Running in a Terminal
+## Running Without the Service
 
-For a quick test without the service, stop the service and run:
+The server can also run in the foreground of a PowerShell window, for example for a quick test, for troubleshooting, or when Bootstrap was run without installing the service. It stops when you press `Ctrl+C` or close the window.
+
+A terminal session differs from the service:
+
+- It reads `.env` directly at every start; `npm run service:update` is not needed after a change.
+- It runs under the signed-in Windows account. `SSO` Instances therefore authenticate as this account, not as the service account.
+- It runs the code in `build/`. After a code change or a manual `git pull`, run `npm run build` first.
+
+### Starting Manually
+
+The service and the terminal session use the same ports, so stop the service first if it is installed. Stopping and starting the service requires an elevated PowerShell.
 
 ```powershell
+Stop-Service -DisplayName 'JMX-QUERY MCP Server'
 npm start
 ```
 
-The output appears in the terminal; `Ctrl+C` stops the server. If the ports are still in use, `npm start -- --force-ports` terminates every process listening on `MCP_PORT` or `MCP_STREAMABLE_PORT` first. Use it with care.
+The log appears in the terminal and lists the Admin GUI, SSE, and Streamable HTTP URLs. The line `MCP Stdio transport disabled (MCP_STDIO=auto)` is expected: Stdio is only used when an MCP client launches the server itself, see `MCP_STDIO` in [Environment Variables](#environment-variables).
+
+After the test, stop the server with `Ctrl+C` and start the service again:
+
+```powershell
+Start-Service -DisplayName 'JMX-QUERY MCP Server'
+```
+
+### Freeing Blocked Ports
+
+If the ports are still in use, for example by a terminal session that did not shut down cleanly, start with:
+
+```powershell
+npm start -- --force-ports
+```
+
+Before starting, the command force-terminates every process listening on `MCP_PORT` or `MCP_STREAMABLE_PORT` and prints `Stopped process <PID> listening on a configured MCP port.` for each one. Use it with care:
+
+- It terminates any process on these ports, including unrelated programs. Check first with `Get-NetTCPConnection -LocalPort 5000`.
+- It does not stop the service. If the service is still running, its wrapper restarts the server process and the ports are blocked again. Stop the service with `Stop-Service` instead.
+- Terminating a process of another account requires an elevated PowerShell.
+- It is only available on Windows.
 
 ## Admin GUI Reference
 
@@ -544,7 +579,7 @@ To restore on the same or a new server:
 | `.env` change has no effect | Run `npm run service:update`. A plain restart keeps the old values. |
 | Update or uninstall reports missing rights | Use an elevated PowerShell. |
 | `--pull` refuses to run | Commit or discard local changes in tracked files, or run `git pull` manually. If Git reports "dubious ownership", run `git config --global --add safe.directory <path>`. |
-| Port already in use | Find the process with `Get-NetTCPConnection -LocalPort 5000`. For a terminal session, `npm start -- --force-ports` terminates it. |
+| Port already in use | Find the process with `Get-NetTCPConnection -LocalPort 5000`. For a terminal session, `npm start -- --force-ports` terminates it, see [Freeing Blocked Ports](#freeing-blocked-ports). |
 | Admin login fails | Check `ADMIN_API_ENABLED=true` and use `ADMIN_API_KEY`, not the MCP key. |
 | MCP client receives `401` | The client must send `JMXQ_MCPAPI_KEY` as Bearer token. |
 | LAN client cannot connect | Check `MCP_HOST`, the firewall rule, and that the client does not use `127.0.0.1` or `localhost`. |
