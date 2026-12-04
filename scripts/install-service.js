@@ -3,7 +3,6 @@ import { spawnSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 import { formatServiceUrls } from './bootstrap.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,22 +20,21 @@ const serviceName = 'JMX-QUERY MCP Server';
 const showSummary = !process.argv.includes('--no-summary');
 const envFilePath = path.join(__dirname, '..', '.env');
 
-// Build service env: inline ALL variables from the .env file directly so that
-// winsw sets them on the process — this is more reliable than relying on
-// DOTENV_CONFIG_PATH being forwarded through the winsw → wrapper.js → fork chain.
+// The service definition (build/daemon/*.xml) is a plain-text file, so it must not contain
+// keys. It only points the server at .env, which the server reads itself at every start
+// (see src/config.ts); the wrapper forwards its environment to the server process.
 const resolvedEnvFile = path.resolve(envFilePath);
 if (!fs.existsSync(resolvedEnvFile)) {
     throw new Error(`Service configuration file not found: ${resolvedEnvFile}`);
 }
 const raw = fs.readFileSync(resolvedEnvFile, 'utf8');
-const parsed = dotenv.parse(raw);
 // A service has no MCP client on stdin, and its stdin is not a terminal, so MCP_STDIO=auto
 // would start stdio. Always disable it; the service only serves the HTTP transports.
-const serviceEnv = Object.entries(parsed)
-    .filter(([name]) => name !== 'MCP_STDIO')
-    .map(([name, value]) => ({ name, value }));
-serviceEnv.push({ name: 'DOTENV_CONFIG_PATH', value: resolvedEnvFile });
-serviceEnv.push({ name: 'MCP_STDIO', value: 'off' });
+// A variable set here wins over the same name in .env.
+const serviceEnv = [
+    { name: 'DOTENV_CONFIG_PATH', value: resolvedEnvFile },
+    { name: 'MCP_STDIO', value: 'off' },
+];
 
 console.log(`Installing service: "${serviceName}" with ${resolvedEnvFile}`);
 

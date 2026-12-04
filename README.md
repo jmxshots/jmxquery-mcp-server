@@ -59,8 +59,8 @@ Run all commands in an **elevated PowerShell** in the repository folder.
 | --- | --- |
 | Install for the first time (interactive) | `npm run bootstrap` |
 | Pull the latest version and update | `npm run service:update -- --pull` |
-| Update after a manual `git pull` or a `.env` change | `npm run service:update` |
-| Restart (code and `.env` unchanged) | `Restart-Service -DisplayName 'JMX-QUERY MCP Server'` |
+| Update after a manual `git pull` | `npm run service:update` |
+| Restart, for example after a `.env` change | `Restart-Service -DisplayName 'JMX-QUERY MCP Server'` |
 | Remove the service | `npm run service:uninstall` |
 | Change ports or keys | `npm run bootstrap` |
 | Run without the service, in a terminal (see [Running Without the Service](#running-without-the-service)) | `npm start` |
@@ -401,7 +401,9 @@ Agents need no extra instructions; the server sends its workflow rules when a cl
 
 The service **JMX-QUERY MCP Server** runs the built server from `build/` and starts automatically with Windows.
 
-The service definition contains a copy of all `.env` values. A plain restart therefore keeps the old values; after every `.env` change, run `npm run service:update`.
+The service reads `.env` at every start; the service definition in `build/daemon/` contains no keys. After a `.env` change, restart the service. The service account needs read access to `.env`.
+
+Versions before this change copied all `.env` values, including the keys, into `build/daemon/jmxquerymcpserver.xml`. Run `npm run service:update` once to remove them from that file.
 
 ### Updating
 
@@ -457,7 +459,6 @@ The server can also run in the foreground of a PowerShell window, for example fo
 
 A terminal session differs from the service:
 
-- It reads `.env` directly at every start; `npm run service:update` is not needed after a change.
 - It runs under the signed-in Windows account. `SSO` Instances therefore authenticate as this account, not as the service account.
 - It runs the code in `build/`. After a code change or a manual `git pull`, run `npm run build` first.
 
@@ -530,7 +531,7 @@ Stored passwords, client secrets and Instance MCP API keys are masked. The revea
 
 ### Environment Variables
 
-`.env` in the repository folder contains only global settings. After any change, run `npm run service:update`.
+`.env` in the repository folder contains only global settings. After any change, restart the service.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -568,7 +569,7 @@ New-NetFirewallRule -DisplayName 'JMX-QUERY MCP Server (Streamable HTTP)' `
   -Profile Private,Domain -RemoteAddress 192.168.10.0/24 -Action Allow
 ```
 
-To allow access only from the server itself, set `MCP_HOST=127.0.0.1` and run `npm run service:update`. Running `npm run bootstrap` again resets it to `0.0.0.0`.
+To allow access only from the server itself, set `MCP_HOST=127.0.0.1` and restart the service. Running `npm run bootstrap` again resets it to `0.0.0.0`.
 
 ## Backup and Restore
 
@@ -594,7 +595,7 @@ To restore on the same or a new server:
 | Symptom | Check |
 | --- | --- |
 | Service does not start | Read `build/daemon/jmxquerymcpserver.err.log`. Check that `INSTANCE_MASTER_KEY` has at least 32 characters and that `ADMIN_API_KEY` is set when `ADMIN_API_ENABLED=true`. |
-| `.env` change has no effect | Run `npm run service:update`. A plain restart keeps the old values. |
+| `.env` change has no effect | Restart the service. If it was installed with an older version, run `npm run service:update` once; its service definition still overrides `.env`. |
 | Update or uninstall reports missing rights | Use an elevated PowerShell. |
 | `--pull` refuses to run | Commit or discard local changes in tracked files, or run `git pull` manually. If Git reports "dubious ownership", run `git config --global --add safe.directory <path>`. |
 | Port already in use | Find the process with `Get-NetTCPConnection -LocalPort 5000`. For a terminal session, `npm start -- --force-ports` terminates it, see [Freeing Blocked Ports](#freeing-blocked-ports). |

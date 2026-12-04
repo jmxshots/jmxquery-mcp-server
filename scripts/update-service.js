@@ -81,7 +81,7 @@ export const pullLatest = ({ rootDirectory, gitExecutable, readCommand: reader, 
 /**
  * Non-interactive update of an already configured checkout: optionally pulls the latest
  * commits, installs changed dependencies, rebuilds, and re-applies the service definition
- * (which inlines .env) before restarting it. Unlike bootstrap it never prompts and never
+ * (which points the service at .env) before restarting it. Unlike bootstrap it never prompts and never
  * modifies .env.
  */
 export const runServiceUpdate = ({
