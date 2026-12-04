@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { hostname, networkInterfaces } from 'node:os';
 import { BcClient } from '../bcClient.js';
 import { connectionConfigSchema, instanceSchema } from '../instances/model.js';
+import { SECRET_FIELDS } from '../instances/registry.js';
 import { executeTool, isRegisteredTool, toolDefinitions } from '../mcp/tools.js';
 import { getBearerToken, secretsEqual } from '../utils/secureCompare.js';
 export const ADMIN_API_PREFIX = '/admin/api';
@@ -351,13 +352,35 @@ export async function registerAdminApi(app, deps) {
         });
         api.post('/instances/:instanceName/secrets/:field/reveal', async (request, reply) => {
             const { instanceName, field } = request.params;
-            if (field !== 'password' && field !== 'clientSecret') {
+            if (!SECRET_FIELDS.has(field)) {
                 return reply.code(400).send({ error: 'Invalid request.' });
             }
             try {
                 const value = instanceRegistry.getSecret(instanceName, field);
                 reply.header('cache-control', 'no-store');
                 return { field, value };
+            }
+            catch (error) {
+                return sendAdminError(reply, error);
+            }
+        });
+        // The Instance's own MCP API key is always generated here, never chosen by the user,
+        // so every key has 256 bits of entropy.
+        api.post('/instances/:instanceName/mcp-api-key', async (request, reply) => {
+            const { instanceName } = request.params;
+            try {
+                const value = await instanceRegistry.generateMcpApiKey(instanceName);
+                reply.header('cache-control', 'no-store');
+                return { value };
+            }
+            catch (error) {
+                return sendAdminError(reply, error);
+            }
+        });
+        api.delete('/instances/:instanceName/mcp-api-key', async (request, reply) => {
+            const { instanceName } = request.params;
+            try {
+                return await instanceRegistry.removeMcpApiKey(instanceName);
             }
             catch (error) {
                 return sendAdminError(reply, error);

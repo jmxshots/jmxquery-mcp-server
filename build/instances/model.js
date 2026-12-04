@@ -10,6 +10,8 @@ const baseInstanceFields = {
     enabled: z.boolean().default(true),
     timeoutMs: z.number().int().positive().max(300000).default(60000),
     technicalCompany: z.string().trim().min(1).max(250),
+    /** Optional MCP API key that grants access to this Instance only. Generated server-side. */
+    mcpApiKey: z.string().min(32).optional(),
     createdAt: isoDateSchema,
     updatedAt: isoDateSchema,
 };
@@ -107,7 +109,9 @@ export const instanceCreateSchema = z.discriminatedUnion('authType', [
         environment: z.string().trim().min(1).default('Production'),
     }),
 ]);
+export const authTypeSchema = z.enum(['BASIC', 'NTLM', 'SSO', 'OAUTH']);
 export const instanceUpdateSchema = z.strictObject({
+    authType: authTypeSchema.optional(),
     description: z.string().trim().max(500).optional(),
     enabled: z.boolean().optional(),
     timeoutMs: z.number().int().positive().max(300000).optional(),
@@ -125,11 +129,12 @@ export const instanceStoreSchema = z.object({
     instances: z.array(instanceSchema).default([]),
 });
 export const toPublicInstance = (instance) => {
-    const { password, clientSecret, ...publicInstance } = instance;
+    const { password, clientSecret, mcpApiKey, ...publicInstance } = instance;
     return {
         ...publicInstance,
         ...(password ? { hasPassword: true } : {}),
         ...(clientSecret ? { hasClientSecret: true } : {}),
+        ...(mcpApiKey ? { hasMcpApiKey: true } : {}),
     };
 };
 export const createEmptyStore = () => ({

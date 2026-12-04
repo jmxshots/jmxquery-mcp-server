@@ -46,6 +46,64 @@
   font-size: 13px;
   margin: 0;
 }
+.instance-api-key {
+  border-top: 1px solid #d9e1dc;
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+  padding-top: 18px;
+}
+.instance-api-key h3,
+.instance-api-key p {
+  margin: 0;
+}
+:root[data-theme="dark"] .instance-api-key {
+  border-top-color: #30434a;
+}
+.field-hint {
+  color: #8a4b12;
+  font-size: 12px;
+  font-weight: 500;
+}
+input.input-missing,
+select.input-missing {
+  border-color: #c98a2e;
+  box-shadow: 0 0 0 1px #c98a2e;
+}
+.secondary-button.next-step:not(:disabled) {
+  border-color: #bf6543;
+  box-shadow: 0 0 0 2px rgba(191, 101, 67, 0.35);
+}
+.save-requirements {
+  background: #fbf3e6;
+  border-left: 3px solid #c98a2e;
+  color: #5c4421;
+  font-size: 13px;
+  margin-top: 18px;
+  padding: 10px 12px;
+}
+.save-requirements p {
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+.save-requirements ol {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.save-requirements li {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+}
+.save-requirements li.done {
+  color: #3d7a5c;
+}
+.save-requirements li.next {
+  font-weight: 700;
+}
 .button-row {
   gap: 10px;
 }
@@ -280,6 +338,15 @@ h3 {
 }
 .status-icon.disabled {
   color: #5e655f;
+}
+.status-icon.api-key {
+  color: #a8641f;
+}
+.instance-row-icons {
+  align-items: center;
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 8px;
 }
 .definition-grid {
   display: grid;
@@ -935,6 +1002,26 @@ input:disabled {
 :root[data-theme="dark"] .form-error {
   border-left-color: #d96a61;
 }
+:root[data-theme="dark"] .field-hint {
+  color: #f2c48d;
+}
+:root[data-theme="dark"] input.input-missing,
+:root[data-theme="dark"] select.input-missing {
+  border-color: #d9a25a;
+  box-shadow: 0 0 0 1px #d9a25a;
+}
+:root[data-theme="dark"] .secondary-button.next-step:not(:disabled) {
+  border-color: #e08a68;
+  box-shadow: 0 0 0 2px rgba(224, 138, 104, 0.4);
+}
+:root[data-theme="dark"] .save-requirements {
+  background: #3a3022;
+  border-left-color: #d9a25a;
+  color: #f2dcbc;
+}
+:root[data-theme="dark"] .save-requirements li.done {
+  color: #8fe0ae;
+}
 :root[data-theme="dark"] .status-pill.disabled {
   background: #343d42;
   color: #c0c8c6;
@@ -944,6 +1031,9 @@ input:disabled {
 }
 :root[data-theme="dark"] .status-icon.disabled {
   color: #c0c8c6;
+}
+:root[data-theme="dark"] .status-icon.api-key {
+  color: #f2c48d;
 }
 :root[data-theme="dark"] .notice {
   background: #193b39;

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { EncryptedInstanceRegistry } from '../src/instances/registry.js';
 import {
     connectionConfigSchema,
     instanceCreateSchema,
@@ -60,9 +64,71 @@ test('base URLs must be absolute URLs', () => {
 
 test('instance updates reject unknown fields and invalid values', () => {
     assert.deepEqual(instanceUpdateSchema.parse({ enabled: false, description: ' x ' }), { enabled: false, description: 'x' });
-    assert.equal(instanceUpdateSchema.safeParse({ authType: 'BASIC' }).success, false);
+    assert.equal(instanceUpdateSchema.safeParse({ authType: 'BASIC' }).success, true);
+    assert.equal(instanceUpdateSchema.safeParse({ authType: 'KERBEROS' }).success, false);
     assert.equal(instanceUpdateSchema.safeParse({ unexpected: true }).success, false);
     assert.equal(instanceUpdateSchema.safeParse({ baseUrl: 'not a url' }).success, false);
     assert.equal(instanceUpdateSchema.safeParse({ timeoutMs: 0 }).success, false);
     assert.equal(instanceUpdateSchema.safeParse({ timeoutMs: 1.5 }).success, false);
+});
+
+const createRegistry = async (t: TestContext) => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'jmxq-auth-switch-'));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const filePath = path.join(directory, 'instances.enc');
+    const registry = new EncryptedInstanceRegistry(filePath, 'x'.repeat(40));
+    await registry.load();
+    return { registry, filePath };
+};
+
+test('updating an instance can switch its authentication type', async (t) => {
+    const { registry, filePath } = await createRegistry(t);
+    const created = await registry.createInstance({
+        name: 'OnPrem', authType: 'SSO', baseUrl: 'http://bc:7048/BC/ODataV4/', technicalCompany: 'CRONUS',
+        description: 'keep me', timeoutMs: 30000,
+    });
+
+    // SSO -> BASIC keeps the base URL and identity, requires the new credentials.
+    await assert.rejects(registry.updateInstance('OnPrem', { authType: 'BASIC', username: 'svc' }));
+    const basic = await registry.updateInstance('OnPrem', { authType: 'BASIC', username: 'svc', password: 'pw' });
+    assert.equal(basic.authType, 'BASIC');
+    assert.equal(basic.id, created.id);
+    assert.equal(basic.createdAt, created.createdAt);
+    assert.equal(basic.description, 'keep me');
+    assert.equal(basic.timeoutMs, 30000);
+    assert.equal(basic.authType === 'BASIC' && basic.baseUrl, 'http://bc:7048/BC/ODataV4/');
+    assert.equal(basic.hasPassword, true);
+
+    // BASIC -> NTLM carries over username and the stored password.
+    await registry.updateInstance('OnPrem', { authType: 'NTLM' });
+    assert.equal(registry.getSecret('OnPrem', 'password'), 'pw');
+
+    // NTLM -> OAUTH drops the old credentials entirely.
+    await assert.rejects(registry.updateInstance('OnPrem', { authType: 'OAUTH', tenantId: 't', clientId: 'c' }));
+    await assert.rejects(
+        registry.updateInstance('OnPrem', { authType: 'OAUTH', baseUrl: 'http://bc/', tenantId: 't', clientId: 'c', clientSecret: 's' }),
+        /not valid for OAUTH/,
+    );
+    const oauth = await registry.updateInstance('OnPrem', { authType: 'OAUTH', tenantId: 't', clientId: 'c', clientSecret: 's' });
+    assert.equal(oauth.authType, 'OAUTH');
+    assert.equal(oauth.hasPassword, undefined);
+    assert.equal(oauth.hasClientSecret, true);
+    assert.equal('baseUrl' in oauth, false);
+    assert.equal('username' in oauth, false);
+    assert.throws(() => registry.getSecret('OnPrem', 'password'));
+
+    // The switch is persisted.
+    const reloaded = new EncryptedInstanceRegistry(filePath, 'x'.repeat(40));
+    await reloaded.load();
+    assert.equal(reloaded.listPublicInstances()[0].authType, 'OAUTH');
+});
+
+test('updates without an authentication switch still reject foreign fields', async (t) => {
+    const { registry } = await createRegistry(t);
+    await registry.createInstance({
+        name: 'OnPrem', authType: 'SSO', baseUrl: 'http://bc:7048/BC/ODataV4/', technicalCompany: 'CRONUS',
+    });
+    await assert.rejects(registry.updateInstance('OnPrem', { password: 'pw' }), /not valid for SSO/);
+    const same = await registry.updateInstance('OnPrem', { authType: 'SSO', description: 'x' });
+    assert.equal(same.description, 'x');
 });

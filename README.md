@@ -103,6 +103,8 @@ The server uses three different keys. All of them are stored in `.env`.
 | `JMXQ_MCPAPI_KEY` | MCP clients | Bearer key for the HTTP MCP endpoints. Shown on the Admin GUI **Connect** page. |
 | `INSTANCE_MASTER_KEY` | The server only | Encrypts `data/instances.enc`. Without it, stored connections cannot be read. Back it up. |
 
+Optionally, each Instance can also have its own MCP API key. It is not stored in `.env` but encrypted in `data/instances.enc`, see [Instance MCP API Keys](#instance-mcp-api-keys).
+
 ### Terms
 
 | Term | Meaning |
@@ -283,6 +285,22 @@ HTTP clients authenticate with `JMXQ_MCPAPI_KEY`. **Show API key** on the **Conn
 | SSE messages | `http://<server>:<MCP_PORT>/mcp/messages?sessionId=<id>` |
 
 Clients send `Authorization: Bearer <JMXQ_MCPAPI_KEY>`.
+
+### Instance MCP API Keys
+
+An Instance can have its own MCP API key in addition to the global `JMXQ_MCPAPI_KEY`. Use it to give an MCP client access to one Instance only.
+
+- Open the Instance in the Admin GUI and choose **Generate key** under **Instance MCP API key**. The server generates a random key (`jmxq_...`) and shows it right away; **Show key** displays it again later. **Regenerate key** replaces it and **Remove key** deletes it; clients using the old key lose access immediately.
+- The client sends the Instance key exactly like the global key: `Authorization: Bearer <instance key>`.
+
+| Key sent by the client | Visible Instances |
+| --- | --- |
+| `JMXQ_MCPAPI_KEY` | All Instances |
+| An Instance MCP API key | Only that Instance |
+| No or unknown key, `JMXQ_MCPAPI_KEY` set | None, the request is rejected with `401` |
+| No or unknown key, `JMXQ_MCPAPI_KEY` not set | All Instances without their own key |
+
+Hidden Instances are reported as not found. Stdio clients such as Claude Desktop run on the server itself and always see all Instances.
 
 ### VS Code and GitHub Copilot
 
@@ -485,7 +503,7 @@ The login asks only for `ADMIN_API_KEY`; the key is not stored in the browser. A
 
 ### Secrets
 
-Stored passwords and client secrets are masked. The reveal icon asks for the Admin key again and shows a single secret for 30 seconds.
+Stored passwords, client secrets and Instance MCP API keys are masked. The reveal icon asks for the Admin key again and shows a single secret for 30 seconds.
 
 ### Tool Tester
 
@@ -581,7 +599,8 @@ To restore on the same or a new server:
 | `--pull` refuses to run | Commit or discard local changes in tracked files, or run `git pull` manually. If Git reports "dubious ownership", run `git config --global --add safe.directory <path>`. |
 | Port already in use | Find the process with `Get-NetTCPConnection -LocalPort 5000`. For a terminal session, `npm start -- --force-ports` terminates it, see [Freeing Blocked Ports](#freeing-blocked-ports). |
 | Admin login fails | Check `ADMIN_API_ENABLED=true` and use `ADMIN_API_KEY`, not the MCP key. |
-| MCP client receives `401` | The client must send `JMXQ_MCPAPI_KEY` as Bearer token. |
+| MCP client receives `401` | The client must send `JMXQ_MCPAPI_KEY` or a current Instance MCP API key as Bearer token. |
+| Agent does not see an Instance | The client uses another Instance's MCP API key, or no key while that Instance has its own key. |
 | LAN client cannot connect | Check `MCP_HOST`, the firewall rule, and that the client does not use `127.0.0.1` or `localhost`. |
 | Agent finds no Instance | Create and enable an Instance with a technical Company. |
 | SSO works in a terminal but not as a service | Configure the service account, see [Service Account for SSO](#service-account-for-sso). |
@@ -615,7 +634,7 @@ Use a recent MCP Inspector release (`npx @modelcontextprotocol/inspector`), choo
 ## Security Checklist
 
 - Use three different random values for `ADMIN_API_KEY`, `JMXQ_MCPAPI_KEY`, and `INSTANCE_MASTER_KEY`.
-- Give MCP clients only `JMXQ_MCPAPI_KEY`, never `ADMIN_API_KEY`.
+- Give MCP clients only `JMXQ_MCPAPI_KEY`, never `ADMIN_API_KEY`. Prefer an Instance MCP API key when a client needs only one Instance.
 - Restrict file access to `.env`, `data/`, and `logs/` to administrators and the service account.
 - Limit network access with the Windows Firewall and never expose the server to the internet.
 - Give each Instance a Business Central account with only the permissions agents actually need.

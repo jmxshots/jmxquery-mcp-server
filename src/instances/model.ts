@@ -12,6 +12,8 @@ const baseInstanceFields = {
     enabled: z.boolean().default(true),
     timeoutMs: z.number().int().positive().max(300000).default(60000),
     technicalCompany: z.string().trim().min(1).max(250),
+    /** Optional MCP API key that grants access to this Instance only. Generated server-side. */
+    mcpApiKey: z.string().min(32).optional(),
     createdAt: isoDateSchema,
     updatedAt: isoDateSchema,
 };
@@ -119,7 +121,10 @@ export const instanceCreateSchema = z.discriminatedUnion('authType', [
     }),
 ]);
 
+export const authTypeSchema = z.enum(['BASIC', 'NTLM', 'SSO', 'OAUTH']);
+
 export const instanceUpdateSchema = z.strictObject({
+    authType: authTypeSchema.optional(),
     description: z.string().trim().max(500).optional(),
     enabled: z.boolean().optional(),
     timeoutMs: z.number().int().positive().max(300000).optional(),
@@ -143,13 +148,14 @@ export type ConnectionConfig = z.infer<typeof connectionConfigSchema>;
 export type InstanceStore = z.infer<typeof instanceStoreSchema>;
 export type InstanceCreateInput = z.infer<typeof instanceCreateSchema>;
 export type InstanceUpdateInput = z.infer<typeof instanceUpdateSchema>;
-export type PublicInstance = Omit<BcInstanceConfig, 'password' | 'clientSecret'> & {
+export type PublicInstance = Omit<BcInstanceConfig, 'password' | 'clientSecret' | 'mcpApiKey'> & {
     hasPassword?: boolean;
     hasClientSecret?: boolean;
+    hasMcpApiKey?: boolean;
 };
 
 export const toPublicInstance = (instance: BcInstanceConfig): PublicInstance => {
-    const { password, clientSecret, ...publicInstance } = instance as BcInstanceConfig & {
+    const { password, clientSecret, mcpApiKey, ...publicInstance } = instance as BcInstanceConfig & {
         password?: string;
         clientSecret?: string;
     };
@@ -158,6 +164,7 @@ export const toPublicInstance = (instance: BcInstanceConfig): PublicInstance => 
         ...publicInstance,
         ...(password ? { hasPassword: true } : {}),
         ...(clientSecret ? { hasClientSecret: true } : {}),
+        ...(mcpApiKey ? { hasMcpApiKey: true } : {}),
     };
 };
 

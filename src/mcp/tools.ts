@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
-import { BcClientFactory } from '../instances/clientFactory.js';
+import type { InstanceAccess } from '../instances/clientFactory.js';
 import type { PublicInstance } from '../instances/model.js';
 import { LogService } from '../logging/logService.js';
 import { logMcpActivity } from './activity.js';
@@ -236,13 +236,13 @@ export function getJmxqError(result: unknown): JmxqError | undefined {
 export async function executeTool(
     name: string,
     args: Record<string, unknown>,
-    clientFactory: BcClientFactory,
+    clientFactory: InstanceAccess,
     logService: LogService,
 ): Promise<ToolExecutionResult> {
     const requestId = randomUUID();
     const startedAt = Date.now();
     const isBcTool = isBusinessCentralTool(name);
-    let instanceTarget: ReturnType<BcClientFactory['resolveEnabledInstance']> | undefined;
+    let instanceTarget: ReturnType<InstanceAccess['resolveEnabledInstance']> | undefined;
     let executionContextCode: string | undefined;
     let structuredContent: Record<string, unknown> | undefined;
 
