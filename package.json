@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc && node scripts/normalize-line-endings.js && npm --prefix test-client run build && npm run notices",
     "notices": "node scripts/generate-third-party-notices.js",
-    "test": "npm run test:mcp && npm run test:bootstrap && npm run test:security && npm run test:model && npm run test:update && npm run test:ntlm && npm run test:instance-key",
+    "test": "npm run test:mcp && npm run test:bootstrap && npm run test:security && npm run test:model && npm run test:update && npm run test:ntlm && npm run test:instance-key && npm run test:folder-access",
     "test:ntlm": "tsx --test test/ntlm.test.ts",
     "test:security": "tsx --test test/security.test.ts",
     "test:mcp": "tsx --test test/mcp-workflow.test.ts",
@@ -25,7 +25,8 @@
     "inspect:sse": "npx @modelcontextprotocol/inspector --transport sse --server-url http://127.0.0.1:5000/mcp/sse",
     "test:model": "tsx --test test/model.test.ts",
     "test:update": "tsx --test test/update-service.test.ts",
-    "test:instance-key": "tsx --test test/instance-api-key.test.ts"
+    "test:instance-key": "tsx --test test/instance-api-key.test.ts",
+    "test:folder-access": "tsx --test test/folder-access.test.ts"
   },
   "dependencies": {
     "@azure/identity": "^4.13.0",

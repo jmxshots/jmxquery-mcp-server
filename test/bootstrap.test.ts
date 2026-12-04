@@ -115,6 +115,7 @@ test('runBootstrap executes the dependency, build, and service phases in order',
         runBootstrap({
             rootDirectory,
             platform: 'win32',
+            restrictAccess: () => {},
             nodeExecutable: 'node.exe',
             clipboard: (text: string) => { clipboardWrites.push(text); return true; },
             commandShell: 'cmd.exe',
@@ -197,7 +198,8 @@ test('getAdminUrl returns a browser-usable URL for configured listener addresses
 
 test('bootstrap rejects unsupported platforms and unknown arguments', () => {
     assert.throws(() => runBootstrap({ platform: 'linux' }), /must be run on Windows/);
-    assert.deepEqual(parseArguments(['--help']), { help: true });
+    assert.deepEqual(parseArguments(['--help']), { help: true, skipAcl: false });
+    assert.deepEqual(parseArguments(['--skip-acl']), { help: false, skipAcl: true });
     assert.throws(() => parseArguments(['--unknown']), /Unknown bootstrap option/);
     assert.throws(
         () => createInitialConfiguration('INSTANCE_MASTER_KEY=missing'),
@@ -242,6 +244,7 @@ test('runBootstrap skips matching dependencies and service installation when req
         runBootstrap({
             rootDirectory,
             platform: 'win32',
+            restrictAccess: () => {},
             commandShell: 'cmd.exe',
             clipboard: (text: string) => { clipboardWrites.push(text); return true; },
             machineHostname: 'jmxquery-host',
@@ -265,6 +268,34 @@ test('runBootstrap skips matching dependencies and service installation when req
         assert.deepEqual(clipboardWrites, []);
         assert.ok(messages.includes(`ADMIN_API_KEY ...cure: read it from ${path.join(rootDirectory, '.env')} for the Admin GUI login.`));
         assert.ok(messages.every(message => !message.includes('admin-key-that-is-long-enough-to-be-secure')));
+    });
+});
+
+test('runBootstrap restricts folder access before any other step, unless skipped', () => {
+    withTemporaryProject(rootDirectory => {
+        writeFileSync(path.join(rootDirectory, '.env'), validConfiguration);
+        const steps: string[] = [];
+        const options = {
+            rootDirectory,
+            platform: 'win32',
+            commandShell: 'cmd.exe',
+            machineHostname: 'jmxquery-host',
+            bootstrapSettings: { installWindowsService: false },
+            dependencyCheck: () => false,
+            clipboard: () => false,
+            logger: (message: string) => { if (message.includes('Folder access')) steps.push(message); },
+            runCommand: (_command: string, args: string[]) => {
+                steps.push(args.at(-1) as string);
+                return { status: 0 };
+            },
+        };
+        runBootstrap({ ...options, restrictAccess: ({ rootDirectory: folder }: { rootDirectory: string }) => steps.push(`acl ${folder}`) });
+        assert.equal(steps[0], `acl ${rootDirectory}`);
+        assert.equal(steps[1], 'npm.cmd ci');
+
+        steps.length = 0;
+        runBootstrap({ ...options, skipAcl: true, restrictAccess: () => { throw new Error('must not run'); } });
+        assert.deepEqual(steps[0], 'Folder access unchanged (--skip-acl).');
     });
 });
 
@@ -327,6 +358,7 @@ test('runBootstrap falls back to the .env hint when the clipboard is unavailable
         runBootstrap({
             rootDirectory,
             platform: 'win32',
+            restrictAccess: () => {},
             commandShell: 'cmd.exe',
             machineHostname: 'jmxquery-host',
             bootstrapSettings: { installWindowsService: false, copyAdminKeyToClipboard: true },

@@ -6,6 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { restrictFolderAccess } from './folder-access.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const projectRoot = path.resolve(__dirname, '..');
@@ -410,6 +411,8 @@ export const runBootstrap = ({
     logger = console.log,
     generateSecret = createSecret,
     clipboard = copyToClipboard,
+    skipAcl = false,
+    restrictAccess = restrictFolderAccess,
 } = {}) => {
     if (platform !== 'win32') {
         throw new Error('Bootstrap installs a Windows service and must be run on Windows.');
@@ -418,6 +421,13 @@ export const runBootstrap = ({
     const npm = npmExecutable || (platform === 'win32' ? 'npm.cmd' : 'npm');
     const commandOptions = { cwd: rootDirectory, runCommand: commandRunner };
     const executeNpm = createNpmExecutor({ npm, commandShell, cwd: rootDirectory, runCommand: commandRunner });
+
+    // First, so that .env and the Instance Store are never created in a folder other accounts can read.
+    if (skipAcl) {
+        logger('Folder access unchanged (--skip-acl).');
+    } else {
+        restrictAccess({ rootDirectory, logger });
+    }
 
     logger('1/5 Checking server dependencies...');
     if (dependencyCheck(rootDirectory)) {
@@ -486,22 +496,29 @@ export const runBootstrap = ({
 };
 
 export const parseArguments = (args) => {
-    if (args.length === 0) return { help: false };
-    if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) return { help: true };
-    throw new Error(`Unknown bootstrap option: ${args.join(' ')}`);
+    const options = { help: false, skipAcl: false };
+    for (const arg of args) {
+        if (arg === '--help' || arg === '-h') options.help = true;
+        else if (arg === '--skip-acl') options.skipAcl = true;
+        else throw new Error(`Unknown bootstrap option: ${arg}`);
+    }
+    return options;
 };
 
 const printHelp = () => {
-    console.log('Usage: npm run bootstrap');
+    console.log('Usage: npm run bootstrap [-- --skip-acl]');
     console.log('Prompts for ports, API keys, and optional Windows service installation; generates the master key automatically and builds the project.');
+    console.log('Restricts the folder to SYSTEM, Administrators, the current account, and the service account.');
+    console.log('  --skip-acl  Keep the current folder permissions.');
 };
 
 const main = async () => {
-    if (parseArguments(process.argv.slice(2)).help) {
+    const options = parseArguments(process.argv.slice(2));
+    if (options.help) {
         printHelp();
     } else {
         const bootstrapSettings = await promptForBootstrapSettings();
-        runBootstrap({ bootstrapSettings });
+        runBootstrap({ bootstrapSettings, skipAcl: options.skipAcl });
     }
 };
 

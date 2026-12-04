@@ -13,6 +13,7 @@ import {
     runCommand,
     validateConfiguration,
 } from './bootstrap.js';
+import { restrictFolderAccess } from './folder-access.js';
 
 /** `net session` succeeds only in an elevated process. */
 export const isElevated = () => {
@@ -98,6 +99,8 @@ export const runServiceUpdate = ({
     runCommand: commandRunner = runCommand,
     logger = console.log,
     machineHostname = hostname(),
+    skipAcl = false,
+    restrictAccess = restrictFolderAccess,
 } = {}) => {
     if (platform !== 'win32') {
         throw new Error('The service update manages a Windows service and must be run on Windows.');
@@ -118,6 +121,13 @@ export const runServiceUpdate = ({
     const errors = validateConfiguration(envContents);
     if (errors.length > 0) {
         throw new Error(`.env is invalid: ${errors.join(' ')} Run npm run bootstrap to repair it.`);
+    }
+
+    // Also secures installations made before the folder permissions were restricted.
+    if (skipAcl) {
+        logger('Folder access unchanged (--skip-acl).');
+    } else {
+        restrictAccess({ rootDirectory, logger });
     }
 
     const executeNpm = createNpmExecutor({
@@ -154,19 +164,22 @@ export const runServiceUpdate = ({
 };
 
 export const parseArguments = (args) => {
-    const options = { help: false, pull: false };
+    const options = { help: false, pull: false, skipAcl: false };
     for (const arg of args) {
         if (arg === '--help' || arg === '-h') options.help = true;
         else if (arg === '--pull') options.pull = true;
-        else throw new Error(`Unknown option: ${arg}. Usage: npm run service:update [-- --pull]`);
+        else if (arg === '--skip-acl') options.skipAcl = true;
+        else throw new Error(`Unknown option: ${arg}. Usage: npm run service:update [-- --pull] [--skip-acl]`);
     }
     return options;
 };
 
 const printHelp = () => {
-    console.log('Usage: npm run service:update [-- --pull]');
+    console.log('Usage: npm run service:update [-- --pull] [--skip-acl]');
     console.log('Installs changed dependencies, rebuilds, and restarts the Windows service with the current .env.');
-    console.log('  --pull  First fast-forward the Git checkout (git pull --ff-only). Refuses when tracked files have local changes.');
+    console.log('Restricts the folder to SYSTEM, Administrators, the current account, and the service account.');
+    console.log('  --pull      First fast-forward the Git checkout (git pull --ff-only). Refuses when tracked files have local changes.');
+    console.log('  --skip-acl  Keep the current folder permissions.');
 };
 
 const isDirectExecution = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
@@ -174,7 +187,7 @@ if (isDirectExecution) {
     try {
         const options = parseArguments(process.argv.slice(2));
         if (options.help) printHelp();
-        else runServiceUpdate({ pull: options.pull });
+        else runServiceUpdate({ pull: options.pull, skipAcl: options.skipAcl });
     } catch (error) {
         console.error(`Service update failed: ${error instanceof Error ? error.message : String(error)}`);
         process.exitCode = 1;

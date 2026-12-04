@@ -23,6 +23,7 @@ This manual is for administrators who install, configure, and operate the server
    - [Verifying the Connection](#verifying-the-connection)
 5. [Connecting MCP Clients](#connecting-mcp-clients)
    - [Endpoints](#endpoints)
+   - [Instance MCP API Keys](#instance-mcp-api-keys)
    - [VS Code and GitHub Copilot](#vs-code-and-github-copilot)
    - [Cursor](#cursor)
    - [Claude Desktop](#claude-desktop)
@@ -31,6 +32,7 @@ This manual is for administrators who install, configure, and operate the server
    - [What Agents Do](#what-agents-do)
 6. [Operating the Service](#operating-the-service)
    - [Updating](#updating)
+   - [Upgrading an Older Installation](#upgrading-an-older-installation)
    - [Restarting](#restarting)
    - [Service Account for SSO](#service-account-for-sso)
    - [Removing the Service](#removing-the-service)
@@ -46,6 +48,7 @@ This manual is for administrators who install, configure, and operate the server
 9. [Configuration Reference](#configuration-reference)
    - [Environment Variables](#environment-variables)
    - [Network Access and Firewall](#network-access-and-firewall)
+   - [Folder Permissions](#folder-permissions)
 10. [Backup and Restore](#backup-and-restore)
 11. [Troubleshooting](#troubleshooting)
     - [Diagnostics](#diagnostics)
@@ -186,6 +189,7 @@ Run all steps in an elevated PowerShell (**Run as administrator**).
 
 Bootstrap then:
 
+- restricts access to the repository folder to SYSTEM, Administrators, and the account running Bootstrap, see [Folder Permissions](#folder-permissions);
 - installs dependencies, but only when they are missing or outdated;
 - creates `.env` on first setup and generates `INSTANCE_MASTER_KEY` automatically (an existing master key is always kept);
 - enables LAN access: a loopback `MCP_HOST` is changed to `0.0.0.0`, and the computer name is added to `MCP_CORS_ORIGINS`;
@@ -401,9 +405,7 @@ Agents need no extra instructions; the server sends its workflow rules when a cl
 
 The service **JMX-QUERY MCP Server** runs the built server from `build/` and starts automatically with Windows.
 
-The service reads `.env` at every start; the service definition in `build/daemon/` contains no keys. After a `.env` change, restart the service. The service account needs read access to `.env`.
-
-Versions before this change copied all `.env` values, including the keys, into `build/daemon/jmxquerymcpserver.xml`. Run `npm run service:update` once to remove them from that file.
+The service reads `.env` at every start. After a `.env` change, restart the service.
 
 ### Updating
 
@@ -415,9 +417,10 @@ Without `--pull`, the update uses the current state of the folder, for example a
 
 1. Checks administrator rights. With `--pull`, it runs `git pull --ff-only` for the current branch. The pull is refused when tracked files have local changes and never creates a merge.
 2. Validates `.env` without changing it.
-3. Installs dependencies, but only when they changed.
-4. Rebuilds the server and Admin GUI. The service keeps running during the build.
-5. Re-applies the service definition and restarts the service, but only after a successful build.
+3. Restricts the folder permissions, see [Folder Permissions](#folder-permissions).
+4. Installs dependencies, but only when they changed.
+5. Rebuilds the server and Admin GUI. The service keeps running during the build.
+6. Re-applies the service definition and restarts the service, but only after a successful build.
 
 If any step fails, the update stops and the running service is left unchanged. Back up before larger upgrades, see [Backup and Restore](#backup-and-restore).
 
@@ -425,13 +428,19 @@ To change ports or keys, run `npm run bootstrap` instead; `service:update` never
 
 For a ZIP installation, download and extract the new version, copy it over the existing folder while keeping `.env`, `data/`, and `logs/`, then run `npm run service:update`.
 
+### Upgrading an Older Installation
+
+Older versions copied all keys from `.env` into the service definition `build/daemon/jmxquerymcpserver.xml` and left the folder readable for all local users. Run `npm run service:update` once: it removes the keys from the service definition and sets the [Folder Permissions](#folder-permissions).
+
+If other accounts could read the folder before, replace `ADMIN_API_KEY`, `JMXQ_MCPAPI_KEY`, the Instance MCP API keys, and the Business Central passwords and client secrets. Keep `INSTANCE_MASTER_KEY`; a new one cannot read `data/instances.enc`.
+
 ### Restarting
 
 ```powershell
 Restart-Service -DisplayName 'JMX-QUERY MCP Server'
 ```
 
-A restart is enough when neither the code nor `.env` has changed, for example after changing the service account. Active Admin GUI sessions end with the restart.
+A restart is enough after a `.env` change. After changing the service account, run `npm run service:update` instead. Active Admin GUI sessions end with the restart.
 
 ### Service Account for SSO
 
@@ -439,9 +448,7 @@ By default the service runs as `LocalSystem`, which usually cannot authenticate 
 
 1. Open `services.msc` and select **JMX-QUERY MCP Server**.
 2. Open **Properties > Log On** and enter an approved domain service account that is an authorized Business Central user.
-3. Restart the service.
-
-The account needs read and write access to the repository folder, in particular `data/` and `logs/`.
+3. Run `npm run service:update` in an elevated PowerShell. It grants the account access to the repository folder (see [Folder Permissions](#folder-permissions)) and restarts the service. A plain restart is not enough.
 
 ### Removing the Service
 
@@ -571,6 +578,21 @@ New-NetFirewallRule -DisplayName 'JMX-QUERY MCP Server (Streamable HTTP)' `
 
 To allow access only from the server itself, set `MCP_HOST=127.0.0.1` and restart the service. Running `npm run bootstrap` again resets it to `0.0.0.0`.
 
+### Folder Permissions
+
+The repository folder contains the keys in `.env`, the credentials in `data/instances.enc`, the audit logs, and the code the service runs. Bootstrap and `npm run service:update` therefore replace the inherited folder permissions with these:
+
+| Account | Access |
+| --- | --- |
+| SYSTEM | Full control |
+| Administrators | Full control |
+| The account running Bootstrap or the update | Full control |
+| The service account, if it is not `LocalSystem` | Modify |
+
+All files and subfolders inherit these permissions; every other account, in particular Users and Authenticated Users, loses access. The account running the command can keep working in the folder without elevation. The service account is read from the service at the time of the update, so run the update again after changing it.
+
+To keep the current permissions, add `--skip-acl`, for example `npm run service:update -- --skip-acl`. To restore the inherited permissions, run `icacls <repository folder> /reset /T`.
+
 ## Backup and Restore
 
 Back up these files, ideally with the service stopped:
@@ -595,8 +617,10 @@ To restore on the same or a new server:
 | Symptom | Check |
 | --- | --- |
 | Service does not start | Read `build/daemon/jmxquerymcpserver.err.log`. Check that `INSTANCE_MASTER_KEY` has at least 32 characters and that `ADMIN_API_KEY` is set when `ADMIN_API_ENABLED=true`. |
-| `.env` change has no effect | Restart the service. If it was installed with an older version, run `npm run service:update` once; its service definition still overrides `.env`. |
+| `.env` change has no effect | Restart the service. On an older installation, see [Upgrading an Older Installation](#upgrading-an-older-installation). |
 | Update or uninstall reports missing rights | Use an elevated PowerShell. |
+| Service does not start after changing its account, or another account cannot open the folder | Run `npm run service:update` to grant the current service account. Other accounts are excluded on purpose, see [Folder Permissions](#folder-permissions). |
+| Bootstrap or update stops with "Restricting access ... failed" | The folder may be on a network share or file system without permissions. Fix the cause or add `--skip-acl`. |
 | `--pull` refuses to run | Commit or discard local changes in tracked files, or run `git pull` manually. If Git reports "dubious ownership", run `git config --global --add safe.directory <path>`. |
 | Port already in use | Find the process with `Get-NetTCPConnection -LocalPort 5000`. For a terminal session, `npm start -- --force-ports` terminates it, see [Freeing Blocked Ports](#freeing-blocked-ports). |
 | Admin login fails | Check `ADMIN_API_ENABLED=true` and use `ADMIN_API_KEY`, not the MCP key. |
@@ -636,7 +660,7 @@ Use a recent MCP Inspector release (`npx @modelcontextprotocol/inspector`), choo
 
 - Use three different random values for `ADMIN_API_KEY`, `JMXQ_MCPAPI_KEY`, and `INSTANCE_MASTER_KEY`.
 - Give MCP clients only `JMXQ_MCPAPI_KEY`, never `ADMIN_API_KEY`. Prefer an Instance MCP API key when a client needs only one Instance.
-- Restrict file access to `.env`, `data/`, and `logs/` to administrators and the service account.
+- Keep the [Folder Permissions](#folder-permissions); do not use `--skip-acl` on a production server.
 - Limit network access with the Windows Firewall and never expose the server to the internet.
 - Give each Instance a Business Central account with only the permissions agents actually need.
 - Treat audit logs as sensitive: they contain the executed scripts.

@@ -28,6 +28,7 @@ const recordingOptions = (rootDirectory: string, commands: Array<{ command: stri
     nodeExecutable: 'node.exe',
     commandShell: 'cmd.exe',
     elevationCheck: () => true,
+    restrictAccess: () => {},
     logger: () => {},
     runCommand: (command: string, args: string[]) => {
         commands.push({ command, args });
@@ -46,6 +47,52 @@ test('runServiceUpdate installs stale dependencies, builds, and re-applies the s
             { command: 'cmd.exe', args: ['/d', '/s', '/c', 'npm.cmd run build'] },
             { command: 'node.exe', args: [path.join(rootDirectory, 'scripts', 'install-service.js'), '--no-summary'] },
         ]);
+    });
+});
+
+test('runServiceUpdate restricts folder access after validating .env and before building, unless skipped', () => {
+    withTemporaryProject(validConfiguration, rootDirectory => {
+        const steps: string[] = [];
+        const options = {
+            ...recordingOptions(rootDirectory, []),
+            dependencyCheck: () => true,
+            runCommand: (_command: string, args: string[]) => {
+                steps.push(args.at(-1) as string);
+                return { status: 0 };
+            },
+        };
+        runServiceUpdate({ ...options, restrictAccess: ({ rootDirectory: folder }: { rootDirectory: string }) => steps.push(`acl ${folder}`) });
+        assert.deepEqual(steps, [`acl ${rootDirectory}`, 'npm.cmd run build', '--no-summary']);
+
+        steps.length = 0;
+        const messages: string[] = [];
+        runServiceUpdate({
+            ...options,
+            skipAcl: true,
+            logger: (message: string) => messages.push(message),
+            restrictAccess: () => { throw new Error('must not run'); },
+        });
+        assert.deepEqual(steps, ['npm.cmd run build', '--no-summary']);
+        assert.ok(messages.includes('Folder access unchanged (--skip-acl).'));
+    });
+    withTemporaryProject(null, rootDirectory => {
+        let restricted = false;
+        assert.throws(() => runServiceUpdate({
+            ...recordingOptions(rootDirectory, []),
+            restrictAccess: () => { restricted = true; },
+        }), /npm run bootstrap/);
+        assert.equal(restricted, false);
+    });
+});
+
+test('runServiceUpdate stops before building when folder access cannot be restricted', () => {
+    withTemporaryProject(validConfiguration, rootDirectory => {
+        const commands: Array<{ command: string; args: string[] }> = [];
+        assert.throws(() => runServiceUpdate({
+            ...recordingOptions(rootDirectory, commands),
+            restrictAccess: () => { throw new Error('Restricting access failed'); },
+        }), /Restricting access failed/);
+        assert.equal(commands.length, 0);
     });
 });
 
@@ -186,8 +233,9 @@ test('runServiceUpdate --pull discards regenerated build output but keeps blocki
 });
 
 test('parseArguments accepts --pull and --help and rejects unknown options', () => {
-    assert.deepEqual(parseArguments([]), { help: false, pull: false });
-    assert.deepEqual(parseArguments(['--pull']), { help: false, pull: true });
-    assert.deepEqual(parseArguments(['-h']), { help: true, pull: false });
+    assert.deepEqual(parseArguments([]), { help: false, pull: false, skipAcl: false });
+    assert.deepEqual(parseArguments(['--pull']), { help: false, pull: true, skipAcl: false });
+    assert.deepEqual(parseArguments(['-h']), { help: true, pull: false, skipAcl: false });
+    assert.deepEqual(parseArguments(['--pull', '--skip-acl']), { help: false, pull: true, skipAcl: true });
     assert.throws(() => parseArguments(['--force']), /Unknown option: --force/);
 });
