@@ -13,6 +13,7 @@ import {
     PublicInstance,
     toPublicInstance,
 } from './model.js';
+import { secretsEqual } from '../utils/secureCompare.js';
 
 const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const KEY_DERIVATION_SALT = 'jmxquery-mcp-instance-store-v1';
@@ -24,9 +25,24 @@ interface EncryptedStoreEnvelope {
     ciphertext: string;
 }
 
-export type SecretField = 'password' | 'clientSecret';
+export type SecretField = 'password' | 'clientSecret' | 'mcpApiKey';
+export const SECRET_FIELDS: ReadonlySet<string> = new Set<SecretField>(['password', 'clientSecret', 'mcpApiKey']);
+
+const MCP_API_KEY_PREFIX = 'jmxq_';
 
 const LEGACY_TECHNICAL_COMPANY = 'Not configured';
+
+type AuthType = BcInstanceConfig['authType'];
+
+/** Fields every Instance keeps regardless of its authentication type. */
+const INSTANCE_IDENTITY_FIELDS = ['id', 'name', 'createdAt', 'updatedAt', 'description', 'enabled', 'timeoutMs', 'technicalCompany', 'mcpApiKey'] as const;
+const UPDATABLE_COMMON_FIELDS = new Set(['authType', 'description', 'enabled', 'timeoutMs', 'technicalCompany']);
+const AUTH_SPECIFIC_FIELDS: Record<AuthType, ReadonlySet<string>> = {
+    BASIC: new Set(['baseUrl', 'username', 'password']),
+    NTLM: new Set(['baseUrl', 'username', 'password']),
+    SSO: new Set(['baseUrl']),
+    OAUTH: new Set(['tenantId', 'clientId', 'clientSecret', 'environment']),
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -120,10 +136,17 @@ export class EncryptedInstanceRegistry {
         this.assertLoaded();
         const existing = this.getInstance(instanceName);
         const value = instanceUpdateSchema.parse(input);
-        this.assertCompatibleInstanceUpdate(existing, value);
+        const targetAuthType = value.authType ?? existing.authType;
+        this.assertCompatibleInstanceUpdate(targetAuthType, value);
+        // On an authentication switch only fields the new type understands are carried over,
+        // so credentials of the old type are dropped and missing new ones fail validation.
+        const retained = targetAuthType === existing.authType
+            ? existing
+            : this.retainFieldsFor(existing, targetAuthType);
         const updated = instanceSchema.parse({
-            ...existing,
+            ...retained,
             ...value,
+            authType: targetAuthType,
             updatedAt: new Date().toISOString(),
         });
         this.replaceInstance(existing.id, updated);
@@ -145,10 +168,45 @@ export class EncryptedInstanceRegistry {
         return this.updateInstance(instanceName, { enabled });
     }
 
+    /** Creates or replaces the Instance's own MCP API key and returns it once in clear text. */
+    async generateMcpApiKey(instanceName: string): Promise<string> {
+        this.assertLoaded();
+        const existing = this.getInstance(instanceName);
+        const mcpApiKey = `${MCP_API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`;
+        const updated = instanceSchema.parse({ ...existing, mcpApiKey, updatedAt: new Date().toISOString() });
+        this.replaceInstance(existing.id, updated);
+        await this.persist();
+        return mcpApiKey;
+    }
+
+    async removeMcpApiKey(instanceName: string): Promise<PublicInstance> {
+        this.assertLoaded();
+        const existing = this.getInstance(instanceName);
+        const { mcpApiKey: _removed, ...rest } = existing;
+        const updated = instanceSchema.parse({ ...rest, updatedAt: new Date().toISOString() });
+        this.replaceInstance(existing.id, updated);
+        await this.persist();
+        return toPublicInstance(updated);
+    }
+
+    /** Returns the Instance whose own MCP API key equals the token (constant-time comparison). */
+    findInstanceByMcpApiKey(token: string | undefined): BcInstanceConfig | undefined {
+        this.assertLoaded();
+        if (!token) return undefined;
+        let match: BcInstanceConfig | undefined;
+        // Compare against every key so the duration does not reveal which instance matched.
+        for (const instance of this.store.instances) {
+            if (instance.mcpApiKey && secretsEqual(token, instance.mcpApiKey) && !match) {
+                match = instance;
+            }
+        }
+        return match;
+    }
+
     getSecret(instanceName: string, field: SecretField): string {
         this.assertLoaded();
-        if (field !== 'password' && field !== 'clientSecret') {
-            throw new Error('Only password and clientSecret can be revealed.');
+        if (!SECRET_FIELDS.has(field)) {
+            throw new Error('Only password, clientSecret and mcpApiKey can be revealed.');
         }
         const instance = this.getInstance(instanceName) as BcInstanceConfig & Partial<Record<SecretField, string>>;
         const secret = instance[field];
@@ -195,19 +253,26 @@ export class EncryptedInstanceRegistry {
         }
     }
 
-    private assertCompatibleInstanceUpdate(instance: BcInstanceConfig, update: Record<string, unknown>): void {
-        const commonFields = new Set(['description', 'enabled', 'timeoutMs']);
-        const specificFields: Record<BcInstanceConfig['authType'], Set<string>> = {
-            BASIC: new Set(['baseUrl', 'username', 'password', 'technicalCompany']),
-            NTLM: new Set(['baseUrl', 'username', 'password', 'technicalCompany']),
-            SSO: new Set(['baseUrl', 'technicalCompany']),
-            OAUTH: new Set(['tenantId', 'clientId', 'clientSecret', 'environment', 'technicalCompany']),
-        };
+    private assertCompatibleInstanceUpdate(authType: AuthType, update: Record<string, unknown>): void {
         for (const field of Object.keys(update)) {
-            if (!commonFields.has(field) && !specificFields[instance.authType].has(field)) {
-                throw new Error(`Field '${field}' is not valid for ${instance.authType} authentication.`);
+            if (!UPDATABLE_COMMON_FIELDS.has(field) && !AUTH_SPECIFIC_FIELDS[authType].has(field)) {
+                throw new Error(`Field '${field}' is not valid for ${authType} authentication.`);
             }
         }
+    }
+
+    private retainFieldsFor(instance: BcInstanceConfig, authType: AuthType): Record<string, unknown> {
+        const source = instance as unknown as Record<string, unknown>;
+        const retained: Record<string, unknown> = {};
+        for (const field of INSTANCE_IDENTITY_FIELDS) {
+            retained[field] = source[field];
+        }
+        for (const field of AUTH_SPECIFIC_FIELDS[authType]) {
+            if (source[field] !== undefined) {
+                retained[field] = source[field];
+            }
+        }
+        return retained;
     }
 
     private replaceInstance(instanceId: string, updated: BcInstanceConfig): void {

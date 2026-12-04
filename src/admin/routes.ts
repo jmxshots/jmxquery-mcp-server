@@ -6,7 +6,7 @@ import type { Logger } from 'pino';
 import { BcClient } from '../bcClient.js';
 import type { BcClientFactory } from '../instances/clientFactory.js';
 import { connectionConfigSchema, instanceSchema } from '../instances/model.js';
-import type { EncryptedInstanceRegistry } from '../instances/registry.js';
+import { SECRET_FIELDS, type EncryptedInstanceRegistry, type SecretField } from '../instances/registry.js';
 import type { LogService } from '../logging/logService.js';
 import { executeTool, isRegisteredTool, toolDefinitions } from '../mcp/tools.js';
 import { getBearerToken, secretsEqual } from '../utils/secureCompare.js';
@@ -413,13 +413,35 @@ export async function registerAdminApi(app: FastifyInstance, deps: AdminApiDepen
 
         api.post('/instances/:instanceName/secrets/:field/reveal', async (request, reply) => {
             const { instanceName, field } = request.params as { instanceName: string; field: string };
-            if (field !== 'password' && field !== 'clientSecret') {
+            if (!SECRET_FIELDS.has(field)) {
                 return reply.code(400).send({ error: 'Invalid request.' });
             }
             try {
-                const value = instanceRegistry.getSecret(instanceName, field);
+                const value = instanceRegistry.getSecret(instanceName, field as SecretField);
                 reply.header('cache-control', 'no-store');
                 return { field, value };
+            } catch (error) {
+                return sendAdminError(reply, error);
+            }
+        });
+
+        // The Instance's own MCP API key is always generated here, never chosen by the user,
+        // so every key has 256 bits of entropy.
+        api.post('/instances/:instanceName/mcp-api-key', async (request, reply) => {
+            const { instanceName } = request.params as { instanceName: string };
+            try {
+                const value = await instanceRegistry.generateMcpApiKey(instanceName);
+                reply.header('cache-control', 'no-store');
+                return { value };
+            } catch (error) {
+                return sendAdminError(reply, error);
+            }
+        });
+
+        api.delete('/instances/:instanceName/mcp-api-key', async (request, reply) => {
+            const { instanceName } = request.params as { instanceName: string };
+            try {
+                return await instanceRegistry.removeMcpApiKey(instanceName);
             } catch (error) {
                 return sendAdminError(reply, error);
             }

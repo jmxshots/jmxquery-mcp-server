@@ -56,6 +56,17 @@ $response = Invoke-RestMethod -Uri ([string]$JmxqInput.uri) -Method Get -UseDefa
 $response | ConvertTo-Json -Depth 10 -Compress
 `.trim();
 const normalizeUrl = (url) => url.endsWith('/') ? url : `${url}/`;
+/**
+ * Splits a "DOMAIN\user" logon name for NTLM. Without a domain part the library falls back to the
+ * target name the server announces, which is what UPN-style ("user@domain") names need.
+ */
+export function splitNtlmUsername(username) {
+    const separator = username.indexOf('\\');
+    if (separator <= 0) {
+        return { user: username, domain: undefined };
+    }
+    return { user: username.slice(separator + 1), domain: username.slice(0, separator) };
+}
 export function resolveODataBaseUrl(instance) {
     if (instance.authType !== 'OAUTH') {
         return normalizeUrl(instance.baseUrl);
@@ -97,6 +108,23 @@ export class BcClient {
             clearTimeout(timeoutHandle);
         }
     }
+    /**
+     * node-client-ntlm takes credentials per request (not in its constructor) and reports the
+     * HTTP status as `status`, so both are mapped here once for every NTLM call.
+     */
+    async requestNtlm(label, url, method, headers, body) {
+        if (this.instance.authType !== 'NTLM') {
+            throw new Error('NTLM request on a non-NTLM instance.');
+        }
+        const { user, domain } = splitNtlmUsername(this.instance.username);
+        const password = this.instance.password;
+        const response = await this.withTimeout(label, async () => await new NtlmClient().request({ url, method, headers, ...(body === undefined ? {} : { body }) }, user, password, undefined, domain));
+        const statusCode = Number(response?.status) || 0;
+        if (statusCode === 0) {
+            throw new Error(`${label} returned no HTTP status.`);
+        }
+        return { statusCode, text: typeof response.body === 'string' ? response.body : String(response.body ?? '') };
+    }
     async withTimeout(label, fn) {
         let timeoutHandle;
         try {
@@ -121,15 +149,10 @@ export class BcClient {
                 await this.testViaPowerShell(this.baseUrl, requestId);
             }
             else if (this.instance.authType === 'NTLM') {
-                const ntlmClient = new NtlmClient(this.instance.username, this.instance.password, '', '');
-                const response = await this.withTimeout('BC NTLM connection test', async () => await ntlmClient.request({
-                    url: this.baseUrl,
-                    method: 'GET',
-                    headers: {
-                        'Accept': 'application/json',
-                        'X-Request-ID': requestId,
-                    },
-                }));
+                const response = await this.requestNtlm('BC NTLM connection test', this.baseUrl, 'GET', {
+                    'Accept': 'application/json',
+                    'X-Request-ID': requestId,
+                });
                 statusCode = response.statusCode;
             }
             else {
@@ -175,17 +198,12 @@ export class BcClient {
                 statusCode = 200;
             }
             else if (this.instance.authType === 'NTLM') {
-                const ntlmClient = new NtlmClient(this.instance.username, this.instance.password, '', '');
-                const response = await this.withTimeout('BC company discovery', async () => await ntlmClient.request({
-                    url,
-                    method: 'GET',
-                    headers: {
-                        'Accept': 'application/json',
-                        'X-Request-ID': requestId,
-                    },
-                }));
+                const response = await this.requestNtlm('BC company discovery', url, 'GET', {
+                    'Accept': 'application/json',
+                    'X-Request-ID': requestId,
+                });
                 statusCode = response.statusCode;
-                responseBody = response.body;
+                responseBody = response.text;
             }
             else {
                 const headers = {
@@ -208,6 +226,9 @@ export class BcClient {
             }
             if (statusCode >= 400) {
                 throw new Error(`Business Central company discovery failed with HTTP ${statusCode}.`);
+            }
+            if (!responseBody?.trim()) {
+                throw new Error(`Business Central returned an empty response (HTTP ${statusCode}).`);
             }
             const response = JSON.parse(responseBody);
             const values = Array.isArray(response.value) ? response.value : [];
@@ -243,23 +264,13 @@ export class BcClient {
                 responseBody = await this.callViaPowerShell(url.toString(), payload, requestId);
             }
             else if (this.instance.authType === 'NTLM') {
-                // Use node-client-ntlm for NTLM
-                // We use any here because the library types are unreliable/missing
-                const ntlmClient = new NtlmClient(this.instance.username, this.instance.password, '', // workstation
-                '' // domain
-                );
-                const response = await this.withTimeout('BC NTLM request', async () => await ntlmClient.request({
-                    url: url.toString(),
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-Request-ID': requestId,
-                    },
-                    body: JSON.stringify(payload)
-                }));
+                const response = await this.requestNtlm('BC NTLM request', url.toString(), 'POST', {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Request-ID': requestId,
+                }, JSON.stringify(payload));
                 statusCode = response.statusCode;
-                responseBody = response.body;
+                responseBody = response.text;
             }
             else if (this.instance.authType === 'OAUTH') {
                 // OAuth 2.0 Bearer token (SaaS / Business Central Online)

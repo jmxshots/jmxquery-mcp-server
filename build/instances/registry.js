@@ -3,9 +3,21 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createEmptyStore, instanceCreateSchema, instanceSchema, instanceStoreSchema, instanceUpdateSchema, toPublicInstance, } from './model.js';
+import { secretsEqual } from '../utils/secureCompare.js';
 const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const KEY_DERIVATION_SALT = 'jmxquery-mcp-instance-store-v1';
+export const SECRET_FIELDS = new Set(['password', 'clientSecret', 'mcpApiKey']);
+const MCP_API_KEY_PREFIX = 'jmxq_';
 const LEGACY_TECHNICAL_COMPANY = 'Not configured';
+/** Fields every Instance keeps regardless of its authentication type. */
+const INSTANCE_IDENTITY_FIELDS = ['id', 'name', 'createdAt', 'updatedAt', 'description', 'enabled', 'timeoutMs', 'technicalCompany', 'mcpApiKey'];
+const UPDATABLE_COMMON_FIELDS = new Set(['authType', 'description', 'enabled', 'timeoutMs', 'technicalCompany']);
+const AUTH_SPECIFIC_FIELDS = {
+    BASIC: new Set(['baseUrl', 'username', 'password']),
+    NTLM: new Set(['baseUrl', 'username', 'password']),
+    SSO: new Set(['baseUrl']),
+    OAUTH: new Set(['tenantId', 'clientId', 'clientSecret', 'environment']),
+};
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** Adds fields introduced after version 1 stores were first persisted. */
 export const migrateLegacyInstanceStore = (store) => {
@@ -83,10 +95,17 @@ export class EncryptedInstanceRegistry {
         this.assertLoaded();
         const existing = this.getInstance(instanceName);
         const value = instanceUpdateSchema.parse(input);
-        this.assertCompatibleInstanceUpdate(existing, value);
+        const targetAuthType = value.authType ?? existing.authType;
+        this.assertCompatibleInstanceUpdate(targetAuthType, value);
+        // On an authentication switch only fields the new type understands are carried over,
+        // so credentials of the old type are dropped and missing new ones fail validation.
+        const retained = targetAuthType === existing.authType
+            ? existing
+            : this.retainFieldsFor(existing, targetAuthType);
         const updated = instanceSchema.parse({
-            ...existing,
+            ...retained,
             ...value,
+            authType: targetAuthType,
             updatedAt: new Date().toISOString(),
         });
         this.replaceInstance(existing.id, updated);
@@ -105,10 +124,43 @@ export class EncryptedInstanceRegistry {
         }
         return this.updateInstance(instanceName, { enabled });
     }
+    /** Creates or replaces the Instance's own MCP API key and returns it once in clear text. */
+    async generateMcpApiKey(instanceName) {
+        this.assertLoaded();
+        const existing = this.getInstance(instanceName);
+        const mcpApiKey = `${MCP_API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`;
+        const updated = instanceSchema.parse({ ...existing, mcpApiKey, updatedAt: new Date().toISOString() });
+        this.replaceInstance(existing.id, updated);
+        await this.persist();
+        return mcpApiKey;
+    }
+    async removeMcpApiKey(instanceName) {
+        this.assertLoaded();
+        const existing = this.getInstance(instanceName);
+        const { mcpApiKey: _removed, ...rest } = existing;
+        const updated = instanceSchema.parse({ ...rest, updatedAt: new Date().toISOString() });
+        this.replaceInstance(existing.id, updated);
+        await this.persist();
+        return toPublicInstance(updated);
+    }
+    /** Returns the Instance whose own MCP API key equals the token (constant-time comparison). */
+    findInstanceByMcpApiKey(token) {
+        this.assertLoaded();
+        if (!token)
+            return undefined;
+        let match;
+        // Compare against every key so the duration does not reveal which instance matched.
+        for (const instance of this.store.instances) {
+            if (instance.mcpApiKey && secretsEqual(token, instance.mcpApiKey) && !match) {
+                match = instance;
+            }
+        }
+        return match;
+    }
     getSecret(instanceName, field) {
         this.assertLoaded();
-        if (field !== 'password' && field !== 'clientSecret') {
-            throw new Error('Only password and clientSecret can be revealed.');
+        if (!SECRET_FIELDS.has(field)) {
+            throw new Error('Only password, clientSecret and mcpApiKey can be revealed.');
         }
         const instance = this.getInstance(instanceName);
         const secret = instance[field];
@@ -149,19 +201,25 @@ export class EncryptedInstanceRegistry {
             throw new Error(`Instance '${instanceName}' already exists.`);
         }
     }
-    assertCompatibleInstanceUpdate(instance, update) {
-        const commonFields = new Set(['description', 'enabled', 'timeoutMs']);
-        const specificFields = {
-            BASIC: new Set(['baseUrl', 'username', 'password', 'technicalCompany']),
-            NTLM: new Set(['baseUrl', 'username', 'password', 'technicalCompany']),
-            SSO: new Set(['baseUrl', 'technicalCompany']),
-            OAUTH: new Set(['tenantId', 'clientId', 'clientSecret', 'environment', 'technicalCompany']),
-        };
+    assertCompatibleInstanceUpdate(authType, update) {
         for (const field of Object.keys(update)) {
-            if (!commonFields.has(field) && !specificFields[instance.authType].has(field)) {
-                throw new Error(`Field '${field}' is not valid for ${instance.authType} authentication.`);
+            if (!UPDATABLE_COMMON_FIELDS.has(field) && !AUTH_SPECIFIC_FIELDS[authType].has(field)) {
+                throw new Error(`Field '${field}' is not valid for ${authType} authentication.`);
             }
         }
+    }
+    retainFieldsFor(instance, authType) {
+        const source = instance;
+        const retained = {};
+        for (const field of INSTANCE_IDENTITY_FIELDS) {
+            retained[field] = source[field];
+        }
+        for (const field of AUTH_SPECIFIC_FIELDS[authType]) {
+            if (source[field] !== undefined) {
+                retained[field] = source[field];
+            }
+        }
+        return retained;
     }
     replaceInstance(instanceId, updated) {
         this.store.instances = this.store.instances.map(candidate => candidate.id === instanceId ? updated : candidate);

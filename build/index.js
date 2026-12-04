@@ -10,12 +10,12 @@ import { createMcpServer } from './mcp/server.js';
 import { config } from './config.js';
 import { pino } from 'pino';
 import { WindowsEventLogger } from './utils/eventLogger.js';
-import { BcClientFactory } from './instances/clientFactory.js';
+import { BcClientFactory, resolveMcpAccessScope, sameAccessScope } from './instances/clientFactory.js';
 import { EncryptedInstanceRegistry } from './instances/registry.js';
 import { LogService } from './logging/logService.js';
 import { configureMcpActivityLogger, logMcpActivity, runWithMcpActivity } from './mcp/activity.js';
 import { registerAdminApi } from './admin/routes.js';
-import { getBearerToken, secretsEqual } from './utils/secureCompare.js';
+import { getBearerToken } from './utils/secureCompare.js';
 if (config.ADMIN_API_ENABLED && !config.ADMIN_API_KEY?.trim()) {
     throw new Error('ADMIN_API_KEY must be configured when ADMIN_API_ENABLED is true.');
 }
@@ -131,13 +131,11 @@ fastify.addHook('onReady', () => applyServerTimeouts(fastify.server));
 // Protocol.connect() replaces the internal _transport reference,
 // so sharing one instance across transports would break all but the last one.
 // --- Authentication Middleware ---
-const isValidApiKey = (request) => {
-    const configKey = config.JMXQ_MCPAPI_KEY?.trim();
-    // If not configured, allow all
-    if (!configKey) {
-        return true;
-    }
-    return secretsEqual(getBearerToken(request.headers.authorization), configKey);
+// Which Instances the caller may use (see resolveMcpAccessScope), or null to reject with 401.
+const resolveMcpAccess = (request) => resolveMcpAccessScope(getBearerToken(request.headers.authorization), config.JMXQ_MCPAPI_KEY, instanceRegistry);
+const rejectUnauthorized = (reply, message) => {
+    logger.warn(message);
+    reply.code(401).send({ error: 'Unauthorized', message: 'Invalid or missing API Key' });
 };
 // MCP spec: servers must validate Origin to prevent DNS rebinding. CORS headers alone
 // do not stop the server from processing a request, so disallowed origins get 403.
@@ -238,10 +236,9 @@ const logMcpProtocolActivity = (method) => {
 fastify.get('/mcp/sse', async (request, reply) => {
     if (rejectDisallowedOrigin(request, reply))
         return;
-    if (!isValidApiKey(request)) {
-        logger.warn('Unauthorized SSE Connection attempt');
-        reply.code(401)
-            .send({ error: 'Unauthorized', message: 'Invalid or missing API Key' });
+    const access = resolveMcpAccess(request);
+    if (!access) {
+        rejectUnauthorized(reply, 'Unauthorized SSE Connection attempt');
         return;
     }
     try {
@@ -258,14 +255,14 @@ fastify.get('/mcp/sse', async (request, reply) => {
         const transport = new SSEServerTransport('/mcp/messages', res);
         const sessionId = transport.sessionId;
         const context = getMcpClientContext(request);
-        activeTransports.set(sessionId, { transport, context });
+        activeTransports.set(sessionId, { transport, context, access });
         runWithMcpActivity(context, () => logMcpActivity('SSE connection opened'));
         request.raw.on('close', () => {
             runWithMcpActivity(context, () => logMcpActivity('SSE connection closed'));
             activeTransports.delete(sessionId);
         });
         // Each SSE session gets its own MCP server instance
-        const sessionMcpServer = createMcpServer(bcClientFactory, logService);
+        const sessionMcpServer = createMcpServer(bcClientFactory.forScope(access), logService);
         await sessionMcpServer.connect(transport);
     }
     catch (error) {
@@ -285,10 +282,9 @@ fastify.post('/mcp/messages', async (request, reply) => {
     }
     if (rejectDisallowedOrigin(request, reply))
         return;
-    if (!isValidApiKey(request)) {
-        logger.warn('Unauthorized Message attempt');
-        reply.code(401)
-            .send({ error: 'Unauthorized', message: 'Invalid or missing API Key' });
+    const access = resolveMcpAccess(request);
+    if (!access) {
+        rejectUnauthorized(reply, 'Unauthorized Message attempt');
         return;
     }
     const sessionId = request.query?.sessionId;
@@ -296,6 +292,13 @@ fastify.post('/mcp/messages', async (request, reply) => {
     if (!activeTransport) {
         logger.warn({ sessionId }, 'POST /mcp/messages: No active transport found for session');
         reply.code(400).send({ error: 'SERVER_NO_ACTIVE_TRANSPORT', sessionId });
+        return;
+    }
+    // A message must carry the same key as the SSE stream it belongs to; otherwise a key for
+    // one Instance could drive a session opened with broader access, and a regenerated or
+    // removed key stops working for sessions that are still open.
+    if (!sameAccessScope(access, activeTransport.access)) {
+        rejectUnauthorized(reply, 'MCP message key does not match its SSE session');
         return;
     }
     try {
@@ -349,14 +352,14 @@ if (streamablePort) {
 const handleStreamableRequest = async (request, reply) => {
     if (rejectDisallowedOrigin(request, reply))
         return;
-    if (!isValidApiKey(request)) {
-        logger.warn('Unauthorized Streamable HTTP attempt');
-        reply.code(401).send({ error: 'Unauthorized', message: 'Invalid or missing API Key' });
+    const access = resolveMcpAccess(request);
+    if (!access) {
+        rejectUnauthorized(reply, 'Unauthorized Streamable HTTP attempt');
         return;
     }
     // Stateless transports must not be reused; the SDK rejects a second request.
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const mcpServer = createMcpServer(bcClientFactory, logService);
+    const mcpServer = createMcpServer(bcClientFactory.forScope(access), logService);
     transport.onerror = () => {
         logger.error('MCP stream transport error');
     };
@@ -447,7 +450,7 @@ const start = async () => {
         logger.info(`Streamable HTTP endpoint | ${streamableEndpoint}`);
         logger.info(`API key authentication ${isAuthActive ? 'enabled' : 'disabled'}`);
         if (!isAuthActive) {
-            logger.warn('MCP access is unsecured');
+            logger.warn('MCP access is unsecured (Instances with their own MCP API key still require it)');
         }
     }
     catch (err) {

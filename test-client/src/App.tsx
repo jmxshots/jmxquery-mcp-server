@@ -11,6 +11,8 @@ import rehypeSlug from "rehype-slug";
 import {
   BookOpen,
   Building2,
+  Circle,
+  CircleCheck,
   Copy,
   ExternalLink,
   Eye,
@@ -39,6 +41,21 @@ type View = "instances" | "tools" | "logs" | "connection" | "documentation";
 type Theme = "light" | "dark";
 type AuthType = "BASIC" | "NTLM" | "SSO" | "OAUTH";
 type SecretField = "password" | "clientSecret";
+type RevealableField = SecretField | "mcpApiKey";
+const revealableFieldLabels: Record<RevealableField, string> = {
+  password: "Password",
+  clientSecret: "Client secret",
+  mcpApiKey: "Instance MCP API key",
+};
+type MissingField =
+  | SecretField
+  | "name"
+  | "timeoutMs"
+  | "baseUrl"
+  | "username"
+  | "tenantId"
+  | "clientId"
+  | "environment";
 type LogTimeRange = "all" | "5m" | "10m" | "1h" | "6h" | "24h" | "3d" | "custom";
 type ConnectionLocation = "local" | "lan";
 type Harness =
@@ -94,6 +111,7 @@ interface Instance {
   environment?: string;
   hasPassword?: boolean;
   hasClientSecret?: boolean;
+  hasMcpApiKey?: boolean;
   technicalCompany: string;
 }
 interface LogRecord {
@@ -190,6 +208,7 @@ interface ConnectionTestDialog {
 interface RevealedSecretDialog {
   label: string;
   value: string;
+  note?: string;
 }
 interface ApiErrorResponse {
   error?: string;
@@ -758,20 +777,33 @@ function InstancesView({
               ...(form.password ? { password: form.password } : {}),
             };
     const isEditing = Boolean(selected && selected.name === form.name);
+    const hasStoredSecret =
+      isEditing &&
+      (form.authType === "OAUTH"
+        ? Boolean(selected?.hasClientSecret)
+        : Boolean(selected?.hasPassword));
     if (
-      !isEditing &&
+      !hasStoredSecret &&
       ((form.authType === "OAUTH" && !form.clientSecret) ||
         ((form.authType === "BASIC" || form.authType === "NTLM") &&
           !form.password))
     ) {
-      setError("A secret is required when creating this authentication type.");
+      setError(
+        isEditing
+          ? "A secret is required when switching to this authentication type."
+          : "A secret is required when creating this authentication type.",
+      );
       return;
     }
     void perform(async () => {
       if (isEditing)
         await request(`/instances/${encodeURIComponent(form.name)}`, {
           method: "PATCH",
-          body: JSON.stringify({ ...common, ...authFields }),
+          body: JSON.stringify({
+            authType: form.authType,
+            ...common,
+            ...authFields,
+          }),
         });
       else
         await request("/instances", {
@@ -842,7 +874,7 @@ function InstancesView({
       }
     });
   };
-  const revealSecret = (field: SecretField) => {
+  const revealSecret = (field: RevealableField) => {
     if (!selected) return;
     void perform(async () => {
       const result = await request<{ value: string }>(
@@ -850,9 +882,45 @@ function InstancesView({
         { method: "POST" },
       );
       setRevealedSecret({
-        label: field === "password" ? "Password" : "Client secret",
+        label: revealableFieldLabels[field],
         value: result.value,
       });
+    });
+  };
+  const generateInstanceApiKey = (instance: Instance) => {
+    if (
+      instance.hasMcpApiKey &&
+      !window.confirm(
+        `Replace the MCP API key of "${instance.name}"? MCP clients using the current key lose access immediately.`,
+      )
+    )
+      return;
+    void perform(async () => {
+      const result = await request<{ value: string }>(
+        `/instances/${encodeURIComponent(instance.name)}/mcp-api-key`,
+        { method: "POST" },
+      );
+      await reload();
+      setRevealedSecret({
+        label: revealableFieldLabels.mcpApiKey,
+        value: result.value,
+        note: `Use it as the Bearer token of an MCP client. That client sees only "${instance.name}".`,
+      });
+    });
+  };
+  const removeInstanceApiKey = (instance: Instance) => {
+    if (
+      !window.confirm(
+        `Remove the MCP API key of "${instance.name}"? MCP clients using it lose access; the instance is then reachable with the global key only.`,
+      )
+    )
+      return;
+    void perform(async () => {
+      await request(
+        `/instances/${encodeURIComponent(instance.name)}/mcp-api-key`,
+        { method: "DELETE" },
+      );
+      await reload();
     });
   };
   const editSecret = (field: SecretField, value: string) => {
@@ -920,7 +988,19 @@ function InstancesView({
                   {instance.description || "No description"}
                 </small>
               </span>
-              <StatusBadge enabled={instance.enabled} />
+              <span className="instance-row-icons">
+                {instance.hasMcpApiKey && (
+                  <span
+                    className="status-icon api-key"
+                    role="img"
+                    aria-label="Own MCP API key"
+                    title="Own MCP API key: clients using it see only this instance"
+                  >
+                    <KeyRound size={16} aria-hidden="true" />
+                  </span>
+                )}
+                <StatusBadge enabled={instance.enabled} />
+              </span>
             </button>
           ))}
         </section>
@@ -929,6 +1009,7 @@ function InstancesView({
             <InstanceForm
               form={instanceForm}
               editing={Boolean(selected && selected.name === instanceForm.name)}
+              originalAuthType={selected?.authType}
               hasPassword={selected?.hasPassword}
               hasClientSecret={selected?.hasClientSecret}
               busy={busy}
@@ -994,6 +1075,8 @@ function InstancesView({
                 </dd>
                 <dt>Technical company</dt>
                 <dd>{selected.technicalCompany}</dd>
+                <dt>MCP API key</dt>
+                <dd>{selected.hasMcpApiKey ? "Own key (this instance only)" : "Global key only"}</dd>
               </dl>
               <button
                 className="secondary-button"
@@ -1057,6 +1140,52 @@ function InstancesView({
               >
                 {selected.enabled ? "Disable instance" : "Enable instance"}
               </button>
+              <section className="instance-api-key" aria-label="Instance MCP API key">
+                <h3>Instance MCP API key</h3>
+                <p className="connection-status">
+                  {selected.hasMcpApiKey
+                    ? "MCP clients using this key see only this instance. The global key from .env still reaches all instances, and clients without a key never see this one."
+                    : "Optional. Generate a key to give an MCP client access to this instance only. It is stored encrypted with the instances, not in .env."}
+                </p>
+                <div className="button-row">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={busy}
+                    title={selected.hasMcpApiKey
+                      ? "Replace the key; clients using the current key lose access"
+                      : "Generate a random MCP API key for this instance"}
+                    onClick={() => generateInstanceApiKey(selected)}
+                  >
+                    <KeyRound size={16} aria-hidden="true" />
+                    {selected.hasMcpApiKey ? "Regenerate key" : "Generate key"}
+                  </button>
+                  {selected.hasMcpApiKey && (
+                    <>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        disabled={busy}
+                        title="Show the MCP API key of this instance for 30 seconds"
+                        onClick={() => revealSecret("mcpApiKey")}
+                      >
+                        <Eye size={16} aria-hidden="true" />
+                        Show key
+                      </button>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        disabled={busy}
+                        title="Remove the key; the instance is then reachable with the global key only"
+                        onClick={() => removeInstanceApiKey(selected)}
+                      >
+                        <Trash2 size={16} aria-hidden="true" />
+                        Remove key
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
             </>
           ) : (
             <div className="empty-detail">
@@ -1073,6 +1202,7 @@ function InstancesView({
           onClose={() => setRevealedSecret(null)}
         >
           <p>This value is visible for 30 seconds.</p>
+          {revealedSecret.note && <p>{revealedSecret.note}</p>}
           <input
             className="revealed-secret-value"
             value={revealedSecret.value}
@@ -1080,6 +1210,19 @@ function InstancesView({
             aria-label={revealedSecret.label}
           />
           <div className="modal-actions">
+            <button
+              className="secondary-button"
+              type="button"
+              title="Copy the value to the clipboard"
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(revealedSecret.value)
+                  .catch(() => setError("Unable to copy the value to the clipboard."))
+              }
+            >
+              <Copy size={16} aria-hidden="true" />
+              Copy
+            </button>
             <button
               className="primary-button"
               type="button"
@@ -1152,6 +1295,7 @@ function InstancesView({
 function InstanceForm({
   form,
   editing,
+  originalAuthType,
   hasPassword,
   hasClientSecret,
   busy,
@@ -1164,6 +1308,7 @@ function InstanceForm({
 }: {
   form: InstanceFormData;
   editing: boolean;
+  originalAuthType?: AuthType;
   hasPassword?: boolean;
   hasClientSecret?: boolean;
   busy: boolean;
@@ -1227,6 +1372,43 @@ function InstanceForm({
         ? form.clientId && form.clientSecret && form.tenantId && form.environment
         : form.username && form.password)),
   );
+  // Everything the Save button waits for, in the order the user has to do it.
+  // Secrets count as missing even when stored, because the connection test needs them in clear text.
+  const missingFields = new Map<MissingField, string>();
+  const requireField = (field: MissingField, label: string, value: string, storedLabel?: string) => {
+    if (!value.trim()) missingFields.set(field, storedLabel ?? label);
+  };
+  if (!editing) requireField("name", "Name", form.name);
+  requireField("timeoutMs", "Timeout", form.timeoutMs);
+  if (form.authType === "OAUTH") {
+    requireField("tenantId", "Tenant ID", form.tenantId);
+    requireField("clientId", "Client ID", form.clientId);
+    requireField("environment", "Environment", form.environment);
+    requireField("clientSecret", "Client secret", form.clientSecret,
+      editing && hasClientSecret ? "Client secret (re-enter for the connection test)" : undefined);
+  } else {
+    requireField("baseUrl", "Base URL", form.baseUrl);
+    if (form.authType !== "SSO") {
+      requireField("username", "Username", form.username);
+      requireField("password", "Password", form.password,
+        editing && hasPassword ? "Password (re-enter for the connection test)" : undefined);
+    }
+  }
+  const companiesLoaded = availableCompanies.length > 0;
+  const saveSteps = [
+    {
+      key: "fields",
+      label: missingFields.size
+        ? `Fill in: ${[...missingFields.values()].join(", ")}`
+        : "Connection details complete",
+      done: missingFields.size === 0,
+    },
+    { key: "test", label: "Test connection", done: connectionState === "verified" || companiesLoaded },
+    { key: "companies", label: "Load companies", done: companiesLoaded },
+    { key: "company", label: "Choose a technical company", done: companiesLoaded && Boolean(form.technicalCompany) },
+  ];
+  const nextStep = saveSteps.find((step) => !step.done)?.key;
+  const missingClass = (field: MissingField) => (missingFields.has(field) ? "input-missing" : undefined);
   const testConnection = async () => {
     setConnectionState("testing");
     setConnectionError("");
@@ -1274,11 +1456,12 @@ function InstanceForm({
           <input
             type="password"
             value={form[field]}
+            className={missingClass(field)}
             title={`Enter the ${label.toLowerCase()} for this authentication method`}
             onChange={(event) => onSecretChange(field, event.target.value)}
             autoComplete="new-password"
             placeholder={editing && hasSecret ? "Stored value unchanged" : ""}
-            required={!editing}
+            required={!(editing && hasSecret)}
           />
           <button
             className="icon-button secret-eye"
@@ -1323,6 +1506,7 @@ function InstanceForm({
           Name
           <input
             value={form.name}
+            className={missingClass("name")}
             title="Unique name used by administrators and MCP agents to select this instance"
             onChange={(event) =>
               onChange({ ...form, name: event.target.value })
@@ -1336,7 +1520,6 @@ function InstanceForm({
           <select
             value={form.authType}
             title="Authentication method used for Business Central requests"
-            disabled={editing}
             onChange={(event) =>
               onChange({ ...form, authType: event.target.value as AuthType })
             }
@@ -1346,6 +1529,11 @@ function InstanceForm({
             <option value="SSO">SSO</option>
             <option value="OAUTH">OAUTH</option>
           </select>
+          {editing && originalAuthType && form.authType !== originalAuthType && (
+            <span className="field-hint">
+              Switching from {originalAuthType} replaces the stored credentials on save.
+            </span>
+          )}
         </label>
         <label className="wide">
           Description
@@ -1364,6 +1552,7 @@ function InstanceForm({
             min="1"
             max="300000"
             value={form.timeoutMs}
+            className={missingClass("timeoutMs")}
             title="Maximum duration in milliseconds for a Business Central request"
             onChange={(event) =>
               onChange({ ...form, timeoutMs: event.target.value })
@@ -1388,6 +1577,7 @@ function InstanceForm({
               Tenant ID
               <input
                 value={form.tenantId}
+                className={missingClass("tenantId")}
                 title="Microsoft Entra ID directory (tenant) ID used for Business Central Online"
                 onChange={(event) =>
                   onChange({ ...form, tenantId: event.target.value })
@@ -1399,6 +1589,7 @@ function InstanceForm({
               Client ID
               <input
                 value={form.clientId}
+                className={missingClass("clientId")}
                 title="Microsoft Entra application (client) ID"
                 onChange={(event) =>
                   onChange({ ...form, clientId: event.target.value })
@@ -1410,6 +1601,7 @@ function InstanceForm({
               Environment
               <input
                 value={form.environment}
+                className={missingClass("environment")}
                 title="Technical Business Central Online environment name"
                 placeholder="P4E_Sandbox"
                 onChange={(event) =>
@@ -1446,6 +1638,7 @@ function InstanceForm({
               <input
                 type="url"
                 value={form.baseUrl}
+                className={missingClass("baseUrl")}
                 title={`Business Central OData V4 service root. Example: ${getBaseUrlExample(form.authType)}`}
                 placeholder={getBaseUrlExample(form.authType)}
                 onChange={(event) =>
@@ -1460,6 +1653,7 @@ function InstanceForm({
                   Username
                   <input
                     value={form.username}
+                    className={missingClass("username")}
                     title="Business Central username for this connection"
                     onChange={(event) =>
                       onChange({ ...form, username: event.target.value })
@@ -1480,7 +1674,7 @@ function InstanceForm({
         </div>
         <div className="connection-setup-actions">
           <button
-            className="secondary-button"
+            className={`secondary-button${nextStep === "test" ? " next-step" : ""}`}
             type="button"
             disabled={!canTestConnection || connectionState === "testing" || connectionState === "loadingCompanies"}
             title="Test the entered Business Central connection without saving this Instance"
@@ -1490,7 +1684,7 @@ function InstanceForm({
             {connectionState === "testing" ? "Testing connection" : "Test connection"}
           </button>
           <button
-            className="secondary-button"
+            className={`secondary-button${nextStep === "companies" ? " next-step" : ""}`}
             type="button"
             disabled={connectionState !== "verified"}
             title="Load available Business Central companies after a successful connection test"
@@ -1508,6 +1702,7 @@ function InstanceForm({
           Technical company
           <select
             value={form.technicalCompany}
+            className={nextStep === "company" ? "input-missing" : undefined}
             title="Business Central company used internally for context, table, metadata, and information API calls"
             disabled={availableCompanies.length === 0}
             onChange={(event) => onChange({ ...form, technicalCompany: event.target.value })}
@@ -1522,6 +1717,29 @@ function InstanceForm({
           </select>
         </label>
       </section>
+      {nextStep && (
+        <div className="save-requirements" role="status" aria-live="polite">
+          <p>{editing ? "To save changes" : "To create this instance"}, complete:</p>
+          <ol>
+            {saveSteps.map((step) => (
+              <li
+                key={step.key}
+                className={step.done ? "done" : step.key === nextStep ? "next" : undefined}
+              >
+                {step.done ? (
+                  <CircleCheck size={15} aria-hidden="true" />
+                ) : (
+                  <Circle size={15} aria-hidden="true" />
+                )}
+                <span>
+                  {step.label}
+                  <span className="sr-only">{step.done ? " (done)" : " (open)"}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       <div className="form-actions">
         <button
           className="secondary-button"
@@ -1545,7 +1763,11 @@ function InstanceForm({
           className="primary-button"
           type="submit"
           disabled={busy || !form.technicalCompany || availableCompanies.length === 0}
-          title={editing ? "Save instance changes" : "Create this instance"}
+          title={
+            nextStep
+              ? `Still open: ${saveSteps.filter((step) => !step.done).map((step) => step.label).join("; ")}`
+              : editing ? "Save instance changes" : "Create this instance"
+          }
         >
           {editing ? "Save changes" : "Create instance"}
         </button>

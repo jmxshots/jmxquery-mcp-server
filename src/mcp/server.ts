@@ -3,7 +3,7 @@ import {
     CallToolRequestSchema,
     ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { BcClientFactory } from '../instances/clientFactory.js';
+import type { InstanceAccess } from '../instances/clientFactory.js';
 import { LogService } from '../logging/logService.js';
 import { executeTool, toolDefinitions } from './tools.js';
 
@@ -17,7 +17,7 @@ export const MCP_WORKFLOW_INSTRUCTIONS = `JMX-QUERY workflow:
 6. For unfamiliar or complex JMX-QUERY syntax, call jmxq_getGrammar or jmxq_getExamples before jmxq_executeScript.
 7. jmxq_executeScript may contain INSERT, MODIFY, DELETE, or RUN CODEUNIT operations that change Business Central data. Treat it as potentially mutating and clearly communicate that risk.`;
 
-export function createMcpServer(clientFactory: BcClientFactory, logService: LogService) {
+export function createMcpServer(clientFactory: InstanceAccess, logService: LogService) {
     const mcpServer = new Server(
         {
             name: 'jmxq-mcp-server',
