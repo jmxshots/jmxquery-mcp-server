@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { hostname, networkInterfaces } from 'node:os';
 import { BcClient } from '../bcClient.js';
+import { describeCompatibility, fetchApiInfo } from '../compatibility.js';
 import { connectionConfigSchema, instanceSchema } from '../instances/model.js';
 import { SECRET_FIELDS } from '../instances/registry.js';
 import { executeTool, isRegisteredTool, toolDefinitions } from '../mcp/tools.js';
@@ -301,6 +302,8 @@ export async function registerAdminApi(app, deps) {
             try {
                 target = bcClientFactory.resolveEnabledInstance(instanceName);
                 await target.client.callAction('JMXQ_ApiInfoService', 'ListExecutionContexts', target.instance.technicalCompany, {});
+                // An extension too old to report its API info does not fail the test.
+                const extension = describeCompatibility(await fetchApiInfo(target.client, target.instance.technicalCompany));
                 await logService.record({
                     instanceId: target.instance.id,
                     instanceName: target.instance.name,
@@ -311,7 +314,7 @@ export async function registerAdminApi(app, deps) {
                     requestId,
                 }).catch(() => undefined);
                 reply.header('cache-control', 'no-store');
-                return { status: 'ok', durationMs: Date.now() - startedAt };
+                return { status: 'ok', durationMs: Date.now() - startedAt, extension };
             }
             catch (error) {
                 await logService.record({

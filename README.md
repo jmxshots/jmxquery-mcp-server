@@ -263,6 +263,7 @@ Select **New instance**, enter a stable name (agents use this name), and choose 
 ### Selecting the Technical Company
 
 1. Select **Test connection**. It checks the Base URL and authentication without saving.
+   The technical company test of a saved Instance also shows the version of the JMX-QUERY extension and whether it supports everything this server offers.
 2. Select **Load companies**. The server reads the available Companies directly from Business Central.
 3. Select the technical Company and save the Instance.
 
@@ -399,7 +400,7 @@ Agents need no extra instructions; the server sends its workflow rules when a cl
 4. `jmxq_listExecutionContexts` and `jmxq_describeExecutionContext` provide the allowed execution Companies.
 5. `jmxq_executeScript` runs the query in the chosen execution Company.
 
-`jmxq_executeScript` can also run `INSERT`, `MODIFY`, `DELETE`, or `RUN CODEUNIT`, and is therefore marked as potentially destructive. A call with several scripts runs as one transaction. With `simulate: true` the script is a dry run: it is checked like a real run and reports the affected records, but nothing is written (requires a JMX-QUERY extension that provides `SimulateScript`; `RUN CODEUNIT` cannot be simulated). What a script may change is controlled by the permissions of the Business Central account configured on the Instance.
+`jmxq_executeScript` can also run `INSERT`, `MODIFY`, `DELETE`, or `RUN CODEUNIT`, and is therefore marked as potentially destructive. A call with several scripts runs as one transaction. With `simulate: true` the script is a dry run: it is checked like a real run and reports the affected records, but nothing is written (requires JMX-QUERY extension 1.0.3.2 or later; if the extension of the Instance is too old, the error says so; `RUN CODEUNIT` cannot be simulated). What a script may change is controlled by the permissions of the Business Central account configured on the Instance.
 
 ## Operating the Service
 

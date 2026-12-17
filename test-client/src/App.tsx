@@ -193,10 +193,16 @@ interface InstanceFormData {
   environment: string;
   technicalCompany: string;
 }
+interface ExtensionCompatibility {
+  status: "ok" | "extensionOutdated" | "serverOutdated" | "unknown";
+  extensionVersion?: string;
+  message: string;
+}
 interface ConnectionTestResponse {
   status: "ok";
   durationMs: number;
   requestId?: string;
+  extension?: ExtensionCompatibility;
 }
 interface AvailableCompany {
   name: string;
@@ -214,6 +220,7 @@ interface ConnectionTestDialog {
   error?: string;
   errorType?: string;
   requestId?: string;
+  extension?: ExtensionCompatibility;
 }
 interface RevealedSecretDialog {
   label: string;
@@ -855,6 +862,7 @@ function InstancesView({
           succeeded: true,
           durationMs: result.durationMs,
           requestId: result.requestId,
+          extension: result.extension,
         });
       } catch (caught) {
         const error = caught instanceof ApiRequestError ? caught : undefined;
@@ -1270,6 +1278,20 @@ function InstancesView({
               <>
                 <dt>Duration</dt>
                 <dd>{connectionTest.durationMs.toLocaleString()} ms</dd>
+              </>
+            )}
+            {connectionTest.extension && (
+              <>
+                <dt>Extension</dt>
+                <dd
+                  className={
+                    connectionTest.extension.status === "ok"
+                      ? "compatibility-ok"
+                      : "compatibility-warning"
+                  }
+                >
+                  {connectionTest.extension.message}
+                </dd>
               </>
             )}
             {!connectionTest.succeeded && connectionTest.errorType && (

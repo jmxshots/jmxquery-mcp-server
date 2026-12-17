@@ -372,6 +372,15 @@ h3 {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.compatibility-ok {
+  color: #2c7164;
+}
+.compatibility-warning {
+  background: #fbf0d9;
+  border-left: 3px solid #b7791f;
+  color: #6b4a12;
+  padding: 8px 11px;
+}
 .subsection-heading {
   border-top: 1px solid #d9e1dc;
   justify-content: space-between;
@@ -1043,6 +1052,14 @@ input:disabled {
 }
 :root[data-theme="dark"] .status-icon.api-key {
   color: #f2c48d;
+}
+:root[data-theme="dark"] .compatibility-ok {
+  color: #7fd0c2;
+}
+:root[data-theme="dark"] .compatibility-warning {
+  background: #40351c;
+  border-left-color: #d9a441;
+  color: #f1d9a3;
 }
 :root[data-theme="dark"] .notice {
   background: #193b39;

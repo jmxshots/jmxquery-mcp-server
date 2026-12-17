@@ -4,7 +4,21 @@ All notable changes to the JMX-QUERY MCP server are listed here, newest version 
 The version is the one in `package.json`. The server reports it to MCP clients and shows it in
 the sidebar of the Admin page.
 
-## 1.1.0 - 2026-12-17
+## 1.2.0 - 2026-12-17
+
+### Added
+
+- **Compatibility check with the JMX-QUERY extension.** The extension reports its version and
+  its API capabilities (`GetApiInfo`, extension 1.0.3.3 or later). The server checks
+  capabilities, not version numbers.
+  - The Admin page shows the result in the technical company test: the extension version and
+    whether it supports everything this server offers. An extension too old to report its
+    version is shown as such; the test itself still succeeds.
+  - A failed `jmxq_executeScript` call with `simulate: true` now says that the extension of the
+    instance is too old for a dry run, instead of only returning the Business Central error.
+- Nothing is checked before a normal call and nothing is cached: successful calls cost no
+  additional Business Central request.
+
 
 ### Added
 

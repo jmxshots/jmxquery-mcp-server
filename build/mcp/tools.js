@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { explainMissingFeature, fetchApiInfo } from '../compatibility.js';
 import { logMcpActivity } from './activity.js';
 const instanceSelectionProperties = {
     bcInstance: { type: 'string', description: 'Exact enabledInstances[].bcInstance value returned by jmxq_listInstances.' },
@@ -188,6 +189,12 @@ function getAllowedExecutionCompanies(description) {
         ? companies.filter((company) => typeof company === 'string' && company.trim().length > 0)
         : [];
 }
+/**
+ * True when Business Central answered HTTP 404, which is what an action unknown to the installed
+ * extension returns. BcClient reports it as "BC API Error (404) ..." and, for SSO instances, as
+ * "BC SSO Error ...: ... (404) ...".
+ */
+const isBcNotFoundError = (error) => error instanceof Error && /^BC (API|SSO) Error\b.*\(404\)/s.test(error.message);
 /** An error reported by the JMX-QUERY extension in an otherwise successful HTTP response. */
 export class JmxqError extends Error {
     code;
@@ -294,7 +301,20 @@ export async function executeTool(name, args, clientFactory, logService) {
                     // A dry run that silently became a real run would write data the caller did not expect.
                     throw new Error("'simulate' must be a boolean.");
                 }
-                result = await instanceTarget.client.callAction('JMXQ_ApiService', args.simulate === true ? 'SimulateScript' : 'ExecuteScript', executionCompany, { executionContextCode, script: stripJmxqComments(args.script) });
+                try {
+                    result = await instanceTarget.client.callAction('JMXQ_ApiService', args.simulate === true ? 'SimulateScript' : 'ExecuteScript', executionCompany, { executionContextCode, script: stripJmxqComments(args.script) });
+                }
+                catch (error) {
+                    // Only a dry run depends on the extension version. It is tried first and checked
+                    // afterwards, so a normal run never costs an extra Business Central call.
+                    if (args.simulate !== true || !isBcNotFoundError(error))
+                        throw error;
+                    const apiInfo = await fetchApiInfo(instanceTarget.client, instanceTarget.instance.technicalCompany);
+                    const explanation = explainMissingFeature(apiInfo, 'simulate', instanceTarget.instance.name);
+                    if (!explanation)
+                        throw error;
+                    throw new Error(`${explanation} Business Central answered: ${error.message}`);
+                }
                 break;
             default:
                 throw new Error(`Tool not found: ${name}`);

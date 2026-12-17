@@ -4,6 +4,7 @@ import { hostname, networkInterfaces } from 'node:os';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Logger } from 'pino';
 import { BcClient } from '../bcClient.js';
+import { describeCompatibility, fetchApiInfo } from '../compatibility.js';
 import type { BcClientFactory } from '../instances/clientFactory.js';
 import { connectionConfigSchema, instanceSchema } from '../instances/model.js';
 import { SECRET_FIELDS, type EncryptedInstanceRegistry, type SecretField } from '../instances/registry.js';
@@ -359,6 +360,8 @@ export async function registerAdminApi(app: FastifyInstance, deps: AdminApiDepen
             try {
                 target = bcClientFactory.resolveEnabledInstance(instanceName);
                 await target.client.callAction('JMXQ_ApiInfoService', 'ListExecutionContexts', target.instance.technicalCompany, {});
+                // An extension too old to report its API info does not fail the test.
+                const extension = describeCompatibility(await fetchApiInfo(target.client, target.instance.technicalCompany));
                 await logService.record({
                     instanceId: target.instance.id,
                     instanceName: target.instance.name,
@@ -370,7 +373,7 @@ export async function registerAdminApi(app: FastifyInstance, deps: AdminApiDepen
                 }).catch(() => undefined);
 
                 reply.header('cache-control', 'no-store');
-                return { status: 'ok', durationMs: Date.now() - startedAt };
+                return { status: 'ok', durationMs: Date.now() - startedAt, extension };
             } catch (error: any) {
                 await logService.record({
                     instanceId: target?.instance.id,

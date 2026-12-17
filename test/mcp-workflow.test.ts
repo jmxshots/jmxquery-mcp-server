@@ -12,6 +12,7 @@ import { LogService } from '../src/logging/logService.js';
 import type { LogService } from '../src/logging/logService.js';
 import { createMcpServer } from '../src/mcp/server.js';
 import { createInstanceSelection, executeTool } from '../src/mcp/tools.js';
+import { describeCompatibility, fetchApiInfo } from '../src/compatibility.js';
 import { SERVER_VERSION } from '../src/version.js';
 
 const timestamp = '2026-08-04T00:00:00.000Z';
@@ -286,4 +287,106 @@ test('the MCP server reports the version from package.json', async () => {
     const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
     assert.match(SERVER_VERSION, /^\d+\.\d+\.\d+/);
     assert.equal(SERVER_VERSION, packageJson.version);
+});
+
+const currentApiInfo = { extensionVersion: '1.0.3.3', apiLevel: 1, capabilities: ['apiInfo', 'simulateScript', 'optionValues'] };
+
+/** Runs a dry run against a mocked extension and returns the tool result and the called actions. */
+const runSimulateAgainst = async (extension: { simulateFails: boolean; simulateError?: string; apiInfo?: unknown }, simulate = true) => {
+    const instance = createInstance('Production', true, 'Cronus');
+    const calledActions: string[] = [];
+    const clientFactory = {
+        listInstances: () => [instance],
+        resolveEnabledInstance: () => ({
+            instance,
+            client: {
+                callAction: async (_service: string, action: string) => {
+                    calledActions.push(action);
+                    if (action === 'DescribeExecutionContext') return { result: { companies: ['Cronus'] } };
+                    if (action === 'SimulateScript' && extension.simulateFails) {
+                        throw new Error(extension.simulateError ?? 'BC API Error (404) [requestId=1] {"error":{"code":"BadRequest_NotFound"}}');
+                    }
+                    if (action === 'GetApiInfo') {
+                        if (!extension.apiInfo) throw new Error('BC API Error (404) [requestId=2] not found');
+                        return { result: extension.apiInfo };
+                    }
+                    return { result: [] };
+                },
+            },
+        }),
+    } as unknown as BcClientFactory;
+    const logService = { record: async () => undefined } as unknown as LogService;
+    const result = await executeTool('jmxq_executeScript', {
+        bcInstance: 'Production',
+        executionContextCode: 'ALL',
+        executionCompany: 'Cronus',
+        script: 'DELETE #18 AS c | FILTER c."No." = \'X\'',
+        ...(simulate ? { simulate: true } : {}),
+    }, clientFactory, logService);
+    return { result, calledActions };
+};
+
+test('a failed dry run is explained when the extension is too old', async () => {
+    // Extension before 1.0.3.3: no GetApiInfo, the version is unknown.
+    const old = await runSimulateAgainst({ simulateFails: true });
+    assert.equal(old.result.isError, true);
+    assert.match(old.result.content[0].text, /older than 1\.0\.3\.3/);
+    assert.match(old.result.content[0].text, /Nothing was executed/);
+    assert.match(old.result.content[0].text, /BC API Error \(404\)/);
+
+    // Extension that reports its capabilities, without the dry run.
+    const withoutCapability = await runSimulateAgainst({
+        simulateFails: true,
+        apiInfo: { extensionVersion: '9.9.9.9', apiLevel: 1, capabilities: ['apiInfo'] },
+    });
+    assert.equal(withoutCapability.result.isError, true);
+    assert.match(withoutCapability.result.content[0].text, /extension 9\.9\.9\.9, which does not support dry run/);
+
+    // The extension supports the dry run: the failure has another cause and stays unchanged.
+    const otherCause = await runSimulateAgainst({ simulateFails: true, apiInfo: currentApiInfo });
+    assert.match(otherCause.result.content[0].text, /^Error: BC API Error \(404\)/);
+});
+
+test('successful runs never ask the extension for its API info', async () => {
+    const dryRun = await runSimulateAgainst({ simulateFails: false, apiInfo: currentApiInfo });
+    assert.equal(dryRun.result.isError, undefined);
+    assert.deepEqual(dryRun.calledActions, ['DescribeExecutionContext', 'SimulateScript']);
+
+    // SSO instances report the missing action in another form (localized PowerShell text).
+    const sso = await runSimulateAgainst({
+        simulateFails: true,
+        simulateError: 'BC SSO Error [requestId=1]: Invoke-RestMethod : Der Remoteserver hat einen Fehler zurückgegeben: (404) Nicht gefunden.',
+    });
+    assert.match(sso.result.content[0].text, /older than 1\.0\.3\.3/);
+
+    // Any other failure of a dry run is passed on unchanged, without a second call.
+    const timeout = await runSimulateAgainst({ simulateFails: true, simulateError: 'BC API Error (500) [requestId=1] boom' });
+    assert.equal(timeout.result.content[0].text, 'Error: BC API Error (500) [requestId=1] boom');
+    assert.deepEqual(timeout.calledActions, ['DescribeExecutionContext', 'SimulateScript']);
+
+    const realRun = await runSimulateAgainst({ simulateFails: true }, false);
+    assert.equal(realRun.result.isError, undefined);
+    assert.deepEqual(realRun.calledActions, ['DescribeExecutionContext', 'ExecuteScript']);
+});
+
+test('compatibility is derived from the capabilities the extension reports', async () => {
+    assert.equal(describeCompatibility(currentApiInfo).status, 'ok');
+
+    const unknown = describeCompatibility(undefined);
+    assert.equal(unknown.status, 'unknown');
+    assert.equal(unknown.extensionVersion, undefined);
+
+    const outdated = describeCompatibility({ extensionVersion: '1.0.3.3', apiLevel: 1, capabilities: ['apiInfo'] });
+    assert.equal(outdated.status, 'extensionOutdated');
+    assert.deepEqual(outdated.missingFeatures, ['dry run (simulate)']);
+
+    assert.equal(describeCompatibility({ ...currentApiInfo, apiLevel: 2 }).status, 'serverOutdated');
+
+    // A failing or malformed GetApiInfo call means "older extension", never an exception.
+    const failing = { callAction: async () => { throw new Error('BC API Error (404)'); } };
+    assert.equal(await fetchApiInfo(failing, 'Cronus'), undefined);
+    const malformed = { callAction: async () => ({ error: { code: 'JMXQ_Error', message: 'x' } }) };
+    assert.equal(await fetchApiInfo(malformed, 'Cronus'), undefined);
+    const current = { callAction: async () => ({ result: currentApiInfo }) };
+    assert.deepEqual(await fetchApiInfo(current, 'Cronus'), currentApiInfo);
 });
