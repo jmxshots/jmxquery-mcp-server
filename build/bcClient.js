@@ -1,8 +1,9 @@
+import http from 'node:http';
+import https from 'node:https';
 import { request } from 'undici';
 import { pino } from 'pino';
 import { config } from './config.js';
-// @ts-ignore
-import { NtlmClient } from 'node-client-ntlm';
+import { createType1Message, createType3Message, decodeType2Message } from 'node-client-ntlm/lib/cjs/ntlm.js';
 import { WindowsEventLogger } from './utils/eventLogger.js';
 import { getOAuthToken } from './utils/oauthProvider.js';
 import { runPowerShell } from './utils/powershell.js';
@@ -82,6 +83,41 @@ function resolveCompaniesApiUrl(instance) {
     url.pathname = apiPath;
     return url.toString();
 }
+/**
+ * Sends one request over the given keep-alive agent and buffers the complete body. Chunks are
+ * decoded together so multi-byte UTF-8 characters split across TCP packets stay intact, and a
+ * connection that closes before the body is complete is reported instead of returning partial JSON.
+ */
+function sendNtlmHttp(url, agent, method, headers, body) {
+    const transport = url.protocol === 'https:' ? https : http;
+    const requestHeaders = body === undefined
+        ? headers
+        : { ...headers, 'Content-Length': String(Buffer.byteLength(body)) };
+    return new Promise((resolve, reject) => {
+        const req = transport.request(url, { method, headers: requestHeaders, agent }, response => {
+            const chunks = [];
+            response.on('data', (chunk) => chunks.push(chunk));
+            response.on('error', reject);
+            response.on('end', () => resolve({
+                statusCode: response.statusCode ?? 0,
+                headers: response.headers,
+                text: Buffer.concat(chunks).toString('utf8'),
+            }));
+            response.on('close', () => {
+                if (!response.complete) {
+                    reject(new Error('Connection closed before the response body was complete.'));
+                }
+            });
+        });
+        req.on('error', reject);
+        req.end(body);
+    });
+}
+const authSchemes = (headers) => (headers['www-authenticate'] ?? '')
+    .split(',')
+    .map(entry => entry.trim().split(/\s+/)[0]?.toLowerCase() ?? '')
+    .filter(Boolean);
+const ntlmChallengeToken = (headers) => /(?:^|,)\s*NTLM\s+([^,\s]+)/i.exec(headers['www-authenticate'] ?? '')?.[1];
 export class BcClient {
     instance;
     baseUrl;
@@ -109,8 +145,8 @@ export class BcClient {
         }
     }
     /**
-     * node-client-ntlm takes credentials per request (not in its constructor) and reports the
-     * HTTP status as `status`, so both are mapped here once for every NTLM call.
+     * NTLM authenticates a connection, not a request, so the Type 1/Type 3 handshake has to run on
+     * one keep-alive socket. Servers that only offer Basic get the same credentials as Basic auth.
      */
     async requestNtlm(label, url, method, headers, body) {
         if (this.instance.authType !== 'NTLM') {
@@ -118,12 +154,47 @@ export class BcClient {
         }
         const { user, domain } = splitNtlmUsername(this.instance.username);
         const password = this.instance.password;
-        const response = await this.withTimeout(label, async () => await new NtlmClient().request({ url, method, headers, ...(body === undefined ? {} : { body }) }, user, password, undefined, domain));
-        const statusCode = Number(response?.status) || 0;
-        if (statusCode === 0) {
-            throw new Error(`${label} returned no HTTP status.`);
+        const target = new URL(url);
+        const agent = target.protocol === 'https:'
+            ? new https.Agent({ keepAlive: true, maxSockets: 1 })
+            : new http.Agent({ keepAlive: true, maxSockets: 1 });
+        try {
+            const response = await this.withTimeout(label, async () => {
+                const anonymous = await sendNtlmHttp(target, agent, method, headers, body);
+                if (anonymous.statusCode !== 401) {
+                    return anonymous;
+                }
+                const schemes = authSchemes(anonymous.headers);
+                if (schemes.includes('ntlm')) {
+                    const challenge = await sendNtlmHttp(target, agent, method, {
+                        ...headers,
+                        Authorization: createType1Message(undefined, domain),
+                    }, body);
+                    const token = challenge.statusCode === 401 ? ntlmChallengeToken(challenge.headers) : undefined;
+                    if (!token) {
+                        return challenge;
+                    }
+                    return await sendNtlmHttp(target, agent, method, {
+                        ...headers,
+                        Authorization: createType3Message(decodeType2Message(token), user, password, undefined, domain),
+                    }, body);
+                }
+                if (schemes.includes('basic')) {
+                    return await sendNtlmHttp(target, agent, method, {
+                        ...headers,
+                        Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`,
+                    }, body);
+                }
+                return anonymous;
+            });
+            if (response.statusCode === 0) {
+                throw new Error(`${label} returned no HTTP status.`);
+            }
+            return { statusCode: response.statusCode, text: response.text };
         }
-        return { statusCode, text: typeof response.body === 'string' ? response.body : String(response.body ?? '') };
+        finally {
+            agent.destroy();
+        }
     }
     async withTimeout(label, fn) {
         let timeoutHandle;
