@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,6 +12,7 @@ import { LogService } from '../src/logging/logService.js';
 import type { LogService } from '../src/logging/logService.js';
 import { createMcpServer } from '../src/mcp/server.js';
 import { createInstanceSelection, executeTool } from '../src/mcp/tools.js';
+import { SERVER_VERSION } from '../src/version.js';
 
 const timestamp = '2026-08-04T00:00:00.000Z';
 
@@ -279,4 +280,10 @@ test('simulate routes jmxq_executeScript to the dry-run action and rejects non-b
     const invalid = await run('true');
     assert.equal(invalid.isError, true);
     assert.equal(calledActions.filter(action => action !== 'DescribeExecutionContext').length, before);
+});
+
+test('the MCP server reports the version from package.json', async () => {
+    const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    assert.match(SERVER_VERSION, /^\d+\.\d+\.\d+/);
+    assert.equal(SERVER_VERSION, packageJson.version);
 });

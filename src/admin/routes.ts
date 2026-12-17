@@ -10,6 +10,7 @@ import { SECRET_FIELDS, type EncryptedInstanceRegistry, type SecretField } from 
 import type { LogService } from '../logging/logService.js';
 import { executeTool, isRegisteredTool, toolDefinitions } from '../mcp/tools.js';
 import { getBearerToken, secretsEqual } from '../utils/secureCompare.js';
+import { SERVER_VERSION } from '../version.js';
 
 export const ADMIN_API_PREFIX = '/admin/api';
 const ADMIN_SESSION_COOKIE = 'jmxquery_admin_session';
@@ -166,12 +167,12 @@ export async function registerAdminApi(app: FastifyInstance, deps: AdminApiDepen
         api.post('/session', async (request, reply) => {
             reply.header('set-cookie', createSessionCookie(request));
             reply.header('cache-control', 'no-store');
-            return { authenticated: true };
+            return { authenticated: true, version: SERVER_VERSION };
         });
 
         api.get('/session', async (_request, reply) => {
             reply.header('cache-control', 'no-store');
-            return { authenticated: true };
+            return { authenticated: true, version: SERVER_VERSION };
         });
 
         api.get('/mcp-connection', async (_request, reply) => {

@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, } from '@modelcontextprotocol/sdk/types.js';
 import { executeTool, toolDefinitions } from './tools.js';
+import { SERVER_VERSION } from '../version.js';
 export const MCP_WORKFLOW_INSTRUCTIONS = `JMX-QUERY workflow:
 1. Call jmxq_listInstances before the first Business Central action.
 2. Use only entries from enabledInstances. If exactly one instance is enabled, use it automatically. If multiple instances are enabled, ask the user which one to use.
@@ -15,7 +16,7 @@ export const MCP_WORKFLOW_INSTRUCTIONS = `JMX-QUERY workflow:
 export function createMcpServer(clientFactory, logService) {
     const mcpServer = new Server({
         name: 'jmxq-mcp-server',
-        version: '1.0.0',
+        version: SERVER_VERSION,
     }, {
         capabilities: {
             tools: {},

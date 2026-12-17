@@ -156,6 +156,16 @@ interface ExecutionContextOption {
 }
 interface Session {
   serverUrl: string;
+  /** Server version reported by the session endpoint; absent on older servers. */
+  version?: string;
+}
+async function readServerVersion(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { version?: unknown };
+    return typeof body.version === "string" ? body.version : undefined;
+  } catch {
+    return undefined;
+  }
 }
 interface McpConnectionInfo {
   streamablePort: number | null;
@@ -407,7 +417,10 @@ function App() {
           credentials: "include",
         });
         if (response.ok) {
-          setSession({ serverUrl: adminServerUrl });
+          setSession({
+            serverUrl: adminServerUrl,
+            version: await readServerVersion(response),
+          });
         }
       } catch {
         // A new login is required when the prior server is unreachable.
@@ -485,7 +498,10 @@ function App() {
             : `Server returned HTTP ${response.status}.`,
         );
       setAdminKey("");
-      setSession({ serverUrl: adminServerUrl });
+      setSession({
+        serverUrl: adminServerUrl,
+        version: await readServerVersion(response),
+      });
     } catch (error) {
       setLoginError(
         error instanceof Error
@@ -531,6 +547,11 @@ function App() {
           <span>JMX Query</span>
           <small>Admin</small>
         </div>
+        {session.version && (
+          <div className="server-version" title="JMX-QUERY MCP server version">
+            Server v{session.version}
+          </div>
+        )}
         <div className="sidebar-footer">
           <ThemeToggle
             theme={theme}

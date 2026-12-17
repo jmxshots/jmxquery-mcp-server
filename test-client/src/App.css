@@ -122,6 +122,15 @@ select.input-missing {
   letter-spacing: 1px;
   text-transform: uppercase;
 }
+.server-version {
+  color: #9fc6c2;
+  font:
+    700 10px/1 ui-monospace,
+    monospace;
+  letter-spacing: 1px;
+  margin-top: -20px;
+  padding: 0 9px;
+}
 .sidebar nav {
   display: grid;
   gap: 5px;

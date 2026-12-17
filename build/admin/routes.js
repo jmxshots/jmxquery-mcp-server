@@ -6,6 +6,7 @@ import { connectionConfigSchema, instanceSchema } from '../instances/model.js';
 import { SECRET_FIELDS } from '../instances/registry.js';
 import { executeTool, isRegisteredTool, toolDefinitions } from '../mcp/tools.js';
 import { getBearerToken, secretsEqual } from '../utils/secureCompare.js';
+import { SERVER_VERSION } from '../version.js';
 export const ADMIN_API_PREFIX = '/admin/api';
 const ADMIN_SESSION_COOKIE = 'jmxquery_admin_session';
 export const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
@@ -120,11 +121,11 @@ export async function registerAdminApi(app, deps) {
         api.post('/session', async (request, reply) => {
             reply.header('set-cookie', createSessionCookie(request));
             reply.header('cache-control', 'no-store');
-            return { authenticated: true };
+            return { authenticated: true, version: SERVER_VERSION };
         });
         api.get('/session', async (_request, reply) => {
             reply.header('cache-control', 'no-store');
-            return { authenticated: true };
+            return { authenticated: true, version: SERVER_VERSION };
         });
         api.get('/mcp-connection', async (_request, reply) => {
             reply.header('cache-control', 'no-store');

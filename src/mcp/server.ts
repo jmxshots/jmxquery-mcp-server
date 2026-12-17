@@ -6,6 +6,7 @@ import {
 import type { InstanceAccess } from '../instances/clientFactory.js';
 import { LogService } from '../logging/logService.js';
 import { executeTool, toolDefinitions } from './tools.js';
+import { SERVER_VERSION } from '../version.js';
 
 export const MCP_WORKFLOW_INSTRUCTIONS = `JMX-QUERY workflow:
 1. Call jmxq_listInstances before the first Business Central action.
@@ -23,7 +24,7 @@ export function createMcpServer(clientFactory: InstanceAccess, logService: LogSe
     const mcpServer = new Server(
         {
             name: 'jmxq-mcp-server',
-            version: '1.0.0',
+            version: SERVER_VERSION,
         },
         {
             capabilities: {
