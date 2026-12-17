@@ -111,11 +111,15 @@ export const toolDefinitions = [
     },
     {
         name: 'jmxq_executeScript',
-        description: 'Executes a single or multi-part JMX-QUERY script in an execution company allowed by the selected execution context. Scripts may contain read operations or mutating INSERT, MODIFY, DELETE, and RUN CODEUNIT operations. Clearly communicate mutation risk when applicable.',
+        description: 'Executes a single or multi-part JMX-QUERY script in an execution company allowed by the selected execution context. Scripts may contain read operations or mutating INSERT, MODIFY, DELETE, and RUN CODEUNIT operations. Clearly communicate mutation risk when applicable. A call with several scripts runs as one transaction: if one script fails, all of them are rolled back. Set simulate to true for a dry run before a mutating script.',
         inputSchema: createInstanceToolInputSchema({
             executionContextCode: { type: 'string', description: 'Execution context code returned by jmxq_listExecutionContexts.' },
             executionCompany: { type: 'string', description: 'Exact Business Central company allowed by the selected execution context.' },
             script: { type: 'string', description: 'The JMX-QUERY script to execute' },
+            simulate: {
+                type: 'boolean',
+                description: 'Dry run. The script is parsed and checked like a real run (permissions, record limits, value conversion, field validation) and INSERT, MODIFY and DELETE report the records they would affect, but nothing is written and everything is rolled back. RUN CODEUNIT cannot be simulated. Default false.',
+            },
         }, ['executionContextCode', 'executionCompany', 'script']),
         annotations: {
             readOnlyHint: false,
@@ -286,7 +290,11 @@ export async function executeTool(name, args, clientFactory, logService) {
                 if (!allowedCompanies.includes(executionCompany)) {
                     throw new Error(`Execution Company '${executionCompany}' is not allowed by Execution Context '${executionContextCode}'. Allowed companies: ${allowedCompanies.join(', ') || 'none'}.`);
                 }
-                result = await instanceTarget.client.callAction('JMXQ_ApiService', 'ExecuteScript', executionCompany, { executionContextCode, script: stripJmxqComments(args.script) });
+                if (args.simulate !== undefined && typeof args.simulate !== 'boolean') {
+                    // A dry run that silently became a real run would write data the caller did not expect.
+                    throw new Error("'simulate' must be a boolean.");
+                }
+                result = await instanceTarget.client.callAction('JMXQ_ApiService', args.simulate === true ? 'SimulateScript' : 'ExecuteScript', executionCompany, { executionContextCode, script: stripJmxqComments(args.script) });
                 break;
             default:
                 throw new Error(`Tool not found: ${name}`);

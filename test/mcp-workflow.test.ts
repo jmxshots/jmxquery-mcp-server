@@ -240,3 +240,43 @@ test('JMX-QUERY error envelopes become MCP tool errors and are audited as errors
     assert.equal(scriptRecord?.errorType, 'JmxqError');
     assert.equal(records.find(record => record.tool === 'jmxq_searchTables')?.status, 'success');
 });
+
+test('simulate routes jmxq_executeScript to the dry-run action and rejects non-boolean values', async () => {
+    const instance = createInstance('Production', true, 'Cronus');
+    const calledActions: string[] = [];
+    const clientFactory = {
+        listInstances: () => [instance],
+        resolveEnabledInstance: () => ({
+            instance,
+            client: {
+                callAction: async (_service: string, action: string) => {
+                    calledActions.push(action);
+                    return action === 'DescribeExecutionContext' ? { result: { companies: ['Cronus'] } } : { result: [] };
+                },
+            },
+        }),
+    } as unknown as BcClientFactory;
+    const logService = { record: async () => undefined } as unknown as LogService;
+    const run = (simulate?: unknown) => executeTool('jmxq_executeScript', {
+        bcInstance: 'Production',
+        executionContextCode: 'ALL',
+        executionCompany: 'Cronus',
+        script: 'DELETE #18 AS c | FILTER c."No." = \'X\'',
+        ...(simulate === undefined ? {} : { simulate }),
+    }, clientFactory, logService);
+
+    assert.equal((await run(true)).isError, undefined);
+    assert.equal(calledActions.at(-1), 'SimulateScript');
+
+    assert.equal((await run()).isError, undefined);
+    assert.equal(calledActions.at(-1), 'ExecuteScript');
+
+    assert.equal((await run(false)).isError, undefined);
+    assert.equal(calledActions.at(-1), 'ExecuteScript');
+
+    // A string must not silently turn the requested dry run into a real run.
+    const before = calledActions.filter(action => action !== 'DescribeExecutionContext').length;
+    const invalid = await run('true');
+    assert.equal(invalid.isError, true);
+    assert.equal(calledActions.filter(action => action !== 'DescribeExecutionContext').length, before);
+});

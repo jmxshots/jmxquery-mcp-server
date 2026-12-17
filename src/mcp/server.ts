@@ -15,7 +15,9 @@ export const MCP_WORKFLOW_INSTRUCTIONS = `JMX-QUERY workflow:
 4. For unknown tables, call jmxq_searchTables and then jmxq_describeTableFields before composing a script.
 5. Before jmxq_executeScript, call jmxq_describeExecutionContext and use an exact executionCompany from its returned companies list.
 6. For unfamiliar or complex JMX-QUERY syntax, call jmxq_getGrammar or jmxq_getExamples before jmxq_executeScript.
-7. jmxq_executeScript may contain INSERT, MODIFY, DELETE, or RUN CODEUNIT operations that change Business Central data. Treat it as potentially mutating and clearly communicate that risk.`;
+7. jmxq_executeScript may contain INSERT, MODIFY, DELETE, or RUN CODEUNIT operations that change Business Central data. Treat it as potentially mutating and clearly communicate that risk.
+8. Before a larger or unfamiliar INSERT, MODIFY, or DELETE, run the same script with simulate set to true. It reports conversion, permission, and limit errors and the affected record count without writing.
+9. Option and Enum values: prefer the member name from optionValues in jmxq_describeTableFields. A number is the ordinal, not the list position.`;
 
 export function createMcpServer(clientFactory: InstanceAccess, logService: LogService) {
     const mcpServer = new Server(
